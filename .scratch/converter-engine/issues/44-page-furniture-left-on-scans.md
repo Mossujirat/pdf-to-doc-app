@@ -70,7 +70,7 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 
   The same rule with 5 other pages removes the same rows as rule a.
 - **Decided with the user:**
-  - **Rule a is built,** with 3 other pages, the count `_FURTHER_IN_PAGES` uses. Text that says the same at the other edge stays: on the 10-page contract, the footer of pages 2–10 is the title at the top of pages 1 and 2.
+  - **Rule a is built,** with 3 other pages besides the row's own (`_ANOTHER_HEIGHT_PAGES`). `_FURTHER_IN_PAGES`, also 3, counts the row's own page among its 3. Text that says the same at the other edge stays: on the 10-page contract, the footer of pages 2–10 is the title at the top of pages 1 and 2.
   - **`_ALIKE` stays at 0.9 everywhere.** Rule b loses content. Rule c gains 4 rows in one certificate, and 4 samples cannot show that two body lines a word apart at a page's foot are safe. The garbled footer stays.
   - **Rule d is built with 3 pages in a row,** not 2. A lone number on 2 consecutive pages is too likely to be content.
   - **No rule for page numbers OCR misreads as a letter.** Nothing tells such a letter from content.
@@ -89,7 +89,7 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 
 - **Rule a:** `layout._furniture_read_alike` now also takes a row that OCR read near an edge for furniture when it is alike (`_alike`, 0.9) to rows found as furniture at the same edge of `_ANOTHER_HEIGHT_PAGES` (3) other OCR pages, at any height within `_OCR_EDGE_REACH`. Pages that are copies of one page do not count for each other, as in ticket 22's rules.
 - **Rule d:** `layout._page_numbers_in_a_row` takes rows that are only a page number for furniture when they follow the pages at the same edge of `_PAGE_NUMBERS_IN_A_ROW` (3) OCR pages in a row, at any height within the reach.
-- **Tests:** `test_ocr_furniture.py` gained 5 fast tests through the conversion function with `FakeEngine`, and 2 more in review (below):
+- **Tests:** `test_ocr_furniture.py` gained 5 fast tests through the conversion function with `FakeEngine`, and 3 more in the reviews (below):
   - a footer at another height on one page goes when 3 other pages have it as furniture;
   - it stays when 2 other pages have it;
   - a heading that says what other pages' footer says stays;
@@ -126,4 +126,26 @@ Junk rows read in initials at the foot of the page are ticket 38's.
   - **Left:** the `ready-for-human` status, explained above; and bare heights in the tests, as the file's other tests have them.
 - **Broken on purpose again:** each of 6 breaks fails one or two tests.
 - **The samples' outputs** are the same as before these changes: 1 row as well on the 110-page contract, 8 on the supplement.
+
+**2026-11-28, PR #33's review (`/code-review` and `/scrutinize`), before merging**
+
+- **A real fault, content lost:** rule a took a document's title in large type at the head of page 1 for the small header later pages carry, which says the same. That header goes as furniture, so the title was nowhere in the output. A test reproduced it; on `main` the title stays.
+- **Decided with the user: rule a compares type size too.**
+  - **`Row.box_height`:** OCR pages set every row's height from the page's median type size, so a row did not tell its own. `ocr._row` now records the median height of the engine's boxes in each row. Only rule a reads it.
+  - **The check:** a row's box height must lie within `_SAME_ROW_SIZE` (0.2) of the taller of it and the median box height of the furniture saying it is alike to. Against the median, one page whose box was read taller does not count.
+  - **Measured on the samples,** converted again on this machine (19 minutes), numbers only:
+    - against their own saying's median, 95% of furniture rows lay within 0.13 (110-page contract) and 0.14 (supplement);
+    - the rows rule a took needed 0.01–0.09, but a logo's word on the supplement's price schedule, which needed 0.26.
+  - **So at 0.2,** rule a takes 5 rows on the samples, no longer 6: the logo's word stays, for ticket 48. A title more than about a quarter larger than the header stays; a title closer in size is still taken for it.
+  - **A new test:** a title in 24-point type on page 1, which three later pages carry as a 16-point header, stays. It fails without the size check.
+- **A real cost, fixed:** rule a compared every row near an edge with every furniture row.
+  - On a made-up worst case of 150 pages, 20 rows near the edges and 3 furniture rows on each, it took 38.7 s.
+  - It now compares each row with each saying of furniture once. When the furniture says the same on every page, that takes 0.4 s.
+  - `_alike` also checks the lengths first, before `difflib`. The check is the same as difflib's `real_quick_ratio`, so no answer changes.
+  - When OCR garbles the furniture differently on all 150 pages, the made-up case still takes about a minute. On the samples, furniture removal took 0.95 s with rule a on the 110-page contract, against 0.75 s without.
+- **Not changed, from the review:**
+  - a footer's reading with a number at its end, which also counts as furniture by its page number: a row matches it only if its own number follows the pages, which a page-numbered footer's does;
+  - rule d taking lone numbers that follow the pages on 3 pages in a row, such as clause numbers on rows of their own: none was seen, and a height check would defeat the rule.
+- **This ticket's wording about `_FURTHER_IN_PAGES`** is corrected: it counts the row's own page, and rule a's 3 pages are others.
+- **The samples' outputs now:** the 110-page contract loses 1 row more than on `main`, the supplement 7. Each was read; none is content, and no row comes back.
 

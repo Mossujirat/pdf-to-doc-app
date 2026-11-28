@@ -20,7 +20,11 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
   - a company certificate's footer, read garbled, in about 13 rows over its 7 pages;
   - the page numbers of an order on 2 pages in a row;
   - its page number on the page before them, read as a letter.
-- **The 34-page supplement:** its issuer's letterhead where OCR read it as one row with the line beside it, and a short logo word under `_ALIKE_LENGTH`.
+- **The 34-page supplement:**
+  - its issuer's letterhead where OCR read it as one row with the line beside it;
+  - a short logo word under `_ALIKE_LENGTH`;
+  - a logo's word on its price schedule, set larger than the letterhead it says, beyond ticket 44's size check (`_SAME_ROW_SIZE`).
+- **A title close in size to a header that says the same** is still taken for it by ticket 44's rule a: one less than about a quarter larger. None was seen on the samples.
 
 **Left as they are, by ticket 44's decisions**
 - **Furniture on one page only stays,** such as a cover's contract number or a form name printed once. Nothing tells it from content.

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from statistics import median
 
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
@@ -68,8 +69,15 @@ _FURTHER_IN_PAGES = 3
 # A row that says alike what was found as furniture at the same edge of at least this many other
 # OCR pages is furniture at any height within the reach, as a form's footer that sits lower on a
 # contract's first page, or a letterhead set lower on one page. On the sample contracts
-# (2026-11-28), this found 6 such rows and no content; at 5 pages, the same 6.
+# (2026-11-28), this found 6 such rows and no content, 5 with the size check below.
 _ANOTHER_HEIGHT_PAGES = 3
+# Such a row must also be set in type about as large as that furniture: its boxes' height within
+# this share of the taller of it and the furniture's median height. A document's title in large
+# type, which later pages carry as a small header, is content (found in review). On the sample
+# contracts (2026-11-28), 95% of furniture rows lay within 0.14 of their own median, and the rows
+# rule a found within 0.01-0.09, but for a logo's word at 0.26. A title less than about a quarter
+# larger than the header is taken for it.
+_SAME_ROW_SIZE = 0.2
 # Rows that are only a page number, near the same edge of at least this many OCR pages in a row,
 # their numbers following the pages, are page numbers at any height within the reach: an
 # appendix's own numbers sat at 84-89% of the height on three scans of a sample (2026-11-28).
@@ -164,6 +172,9 @@ class Row:
     # The reading order comes to the row from elsewhere on the page, as to the top of a
     # column: it starts a paragraph or list item, as the first row of a page does.
     starts_block: bool = False
+    # On an OCR page, how tall the engine's boxes in the row are, their median in points: the row's
+    # own type, where `size` is the page's. None for a row from the text layer.
+    box_height: float | None = None
 
 
 @dataclass(frozen=True)
@@ -469,6 +480,7 @@ def _join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
                 bold=previous.bold and row.bold,
                 in_columns=previous.in_columns or row.x0 - previous.x1 > COLUMN_GAP * row.size,
                 pieces=_pieces(previous) + _pieces(row) if previous.pieces or row.pieces else (),
+                box_height=max((height for height in (previous.box_height, row.box_height) if height), default=None),
             )
         else:
             joined.append(row)
@@ -604,6 +616,7 @@ class _Reading:
     middle: float  # share of the page's height
     in_band: bool  # it starts or ends in the edge band
     text: str
+    box_height: float | None  # see `Row.box_height`
     offset: int | None = None
     trailing: bool = False  # the page number is a number at the end of the row
 
@@ -658,23 +671,41 @@ def _at_another_height(
     readings: list[_Reading], found: set[tuple[int, int]], copies: Callable[[int, int], bool]
 ) -> set[tuple[int, int]]:
     """The rows alike what `_ANOTHER_HEIGHT_PAGES` other pages have as furniture at the same edge, at
-    any height within the reach, `found` being that furniture. A page number counts too: one set
-    lower on a page goes when other pages have the same page numbers as furniture. Copies of one
-    page do not count for each other."""
-    furniture = [reading for reading in readings if (reading.page, reading.row) in found]
+    any height within the reach, `found` being that furniture, and set in type about as large (see
+    `_SAME_ROW_SIZE`): a title in large type that later pages carry as a small header stays. A page
+    number counts too: one set lower on a page goes when other pages have the same page numbers as
+    furniture. Copies of one page do not count for each other.
+
+    The furniture is grouped by what it says, so that each row is compared with each saying once,
+    and with the median height of its boxes, which one page's box read taller does not move."""
+    grouped: dict[tuple[str, int | None, str], list[_Reading]] = {}
+    for reading in readings:
+        if (reading.page, reading.row) in found:
+            grouped.setdefault((reading.edge, reading.offset, reading.text), []).append(reading)
+    sayings: dict[str, list[tuple[float | None, list[_Reading]]]] = {}
+    for (edge, _, _), furniture in grouped.items():
+        heights = [other.box_height for other in furniture if other.box_height]
+        sayings.setdefault(edge, []).append((median(heights) if heights else None, furniture))
     at_another_height: set[tuple[int, int]] = set()
     for reading in readings:
         pages_alike = {
             other.page
+            for height, furniture in sayings.get(reading.edge, [])
+            if _same_type_size(reading.box_height, height) and _alike(reading, furniture[0])
             for other in furniture
-            if other.edge == reading.edge
-            and other.page != reading.page
-            and _alike(reading, other)
-            and not copies(reading.page, other.page)
+            if other.page != reading.page and not copies(reading.page, other.page)
         }
         if len(pages_alike) >= _ANOTHER_HEIGHT_PAGES:
             at_another_height.add((reading.page, reading.row))
     return at_another_height
+
+
+def _same_type_size(height: float | None, furniture: float | None) -> bool:
+    """Whether a row whose boxes are `height` tall is set in type about as large as furniture whose
+    boxes are `furniture` tall, as a median (see `_SAME_ROW_SIZE`). Not when either is unknown."""
+    if not (height and furniture):
+        return False
+    return abs(height - furniture) <= _SAME_ROW_SIZE * max(height, furniture)
 
 
 def _page_numbers_in_a_row(readings: list[_Reading]) -> set[tuple[int, int]]:
@@ -712,7 +743,9 @@ def _readings(page: PageRows, index: int) -> list[_Reading]:
         read = bool(row.pieces) and all(piece.confidence is not None for piece in row.pieces)
         if edge is None or not read or not any(char.isalnum() for char in text):
             continue
-        reading = _Reading(index, row_index, edge, (top + bottom) / 2, _edge(row.y0, row.y1, page) is not None, text)
+        reading = _Reading(
+            index, row_index, edge, (top + bottom) / 2, _edge(row.y0, row.y1, page) is not None, text, row.box_height
+        )
         if counter := _page_counter(text):
             readings.append(replace(reading, text=text[: counter.start()].strip(), offset=int(counter["page"]) - index))
             continue
@@ -749,7 +782,10 @@ def _alike(reading: _Reading, other: _Reading) -> bool:
         return False
     if reading.text == other.text:
         return True
-    if min(len(reading.text), len(other.text)) < _ALIKE_LENGTH or _DIGIT.sub("", reading.text) == _DIGIT.sub("", other.text):
+    shorter, longer = sorted((len(reading.text), len(other.text)))
+    if shorter < _ALIKE_LENGTH or 2 * shorter < _ALIKE * (shorter + longer):  # too short, or too unlike in length
+        return False
+    if _DIGIT.sub("", reading.text) == _DIGIT.sub("", other.text):
         return False
     matcher = SequenceMatcher(None, reading.text, other.text, autojunk=False)
     return matcher.real_quick_ratio() >= _ALIKE and matcher.quick_ratio() >= _ALIKE and matcher.ratio() >= _ALIKE

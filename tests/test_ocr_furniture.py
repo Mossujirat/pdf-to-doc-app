@@ -215,6 +215,18 @@ def test_a_heading_that_says_what_the_footer_of_other_pages_says_is_kept() -> No
     assert pages == [f"{FOOTER}\n\n{BODIES[0]}", *BODIES[1:4]]
 
 
+def test_a_larger_title_that_later_pages_carry_as_their_header_is_kept() -> None:
+    # Found in review: a report's title heads its first page in large type, and every later page
+    # carries it as a small header. Only the title on page 1 is left to say it.
+    title = "สัญญารับทุนวิจัยและพัฒนานวัตกรรม"
+    pages = scans(
+        [Styled(title, size=24, y=130), body(1)],
+        *([Styled(title, y=50), body(number)] for number in (2, 3, 4)),
+    )
+
+    assert pages == [f"{title}\n\n{BODIES[0]}", *BODIES[1:4]]
+
+
 def test_page_numbers_at_different_heights_on_three_pages_in_a_row_are_removed() -> None:
     # As an appendix's own page numbers sit at a different height on each of its scans.
     pages = scans(*([body(number), page_number(number, y)] for number, y in zip((1, 2, 3), (700, 750, 725))))
