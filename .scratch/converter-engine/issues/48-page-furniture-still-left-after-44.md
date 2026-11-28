@@ -26,6 +26,13 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
   - a logo's word on its price schedule, set larger than the letterhead it says, beyond ticket 44's size check (`_SAME_ROW_SIZE`).
 - **A title close in size to a header that says the same** is still taken for it by ticket 44's rule a: one less than about a quarter larger. None was seen on the samples.
 
+**Risks ticket 44 left, from PR #33's review (2026-11-28)**
+- **Rule d can take lone numbers that are content.** A row near an edge that is only a number, with numbers following the pages on 3 OCR pages in a row, goes at any height within the reach. A clause or figure number on a row of its own could match by chance.
+  - It has no type-size check, unlike rule a. Page numbers and such numbers are often set alike, so a size check would help little.
+  - Thai contracts mostly write a clause as "ข้อ 5", which is not a lone number. None was seen on the samples.
+  - The user accepted it at ticket 44's grilling, with 3 pages in a row, not 2.
+- **Rule a's size share, 0.2, rests on 2 samples.** A title near that share of a header's size may go one way or the other, as OCR reads its boxes' height.
+
 **Left as they are, by ticket 44's decisions**
 - **Furniture on one page only stays,** such as a cover's contract number or a form name printed once. Nothing tells it from content.
 - **`_ALIKE` stays 0.9.** At 0.8 everywhere, a certificate's list heading, which is content, went on 2 pages. At 0.8 at the bottom only, nothing but the certificate's footer went, 4 rows, but 4 samples cannot show that body lines a word apart at a page's foot are safe.
