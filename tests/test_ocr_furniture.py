@@ -24,6 +24,10 @@ def body(number: int) -> Styled:
     return Styled(BODIES[number - 1], y=BODY_TOP)
 
 
+def page_number(number: int, y: float) -> Styled:
+    return Styled(str(number), x=500, y=y)
+
+
 def scans(*pages: Sequence[Line], overlays: Sequence[list[Styled]] = ()) -> list[str]:
     """The Markdown of scans that the engine reads as the given lines, each scan with its text layer's overlay."""
     layers = list(overlays) or [[] for _ in pages]
@@ -175,6 +179,88 @@ def test_numbers_ending_rows_outside_the_bands_that_do_not_follow_the_pages_are_
     pages = scans(*([body(number), Styled(f"จำนวนผู้เข้าร่วมทั้งหมด {count}", y=735)] for number, count in zip((1, 2, 3), counts)))
 
     assert pages == [f"{BODIES[number]}\n\nจำนวนผู้เข้าร่วมทั้งหมด {count}" for number, count in enumerate(counts)]
+
+
+# Furniture at another height on a page or two
+
+FURTHER_DOWN = 755  # 20 points below the footer's 735: over 2% of the page's height
+
+
+def test_a_footer_at_another_height_on_one_page_is_removed_when_three_other_pages_have_it() -> None:
+    # As a form's footer sits a little lower on a contract's first page than on the rest.
+    pages = scans(
+        [body(1), Styled(FOOTER, y=FURTHER_DOWN)],
+        *([body(number), Styled(FOOTER, y=735)] for number in (2, 3, 4)),
+    )
+
+    assert pages == BODIES[:4]
+
+
+def test_a_footer_at_another_height_on_one_page_is_kept_when_two_other_pages_have_it() -> None:
+    # The footer of the other two is in the bottom band, where two pages make it furniture. The
+    # first page's is above the band, where only its matching furniture at another height reaches it.
+    first = f"{BODIES[0]}\n\n{FOOTER}"
+    pages = scans([body(1), Styled(FOOTER, y=700)], *([body(number), Styled(FOOTER, y=800)] for number in (2, 3)))
+
+    assert pages == [first, *BODIES[1:3]]
+
+
+def test_a_heading_that_says_what_the_footer_of_other_pages_says_is_kept() -> None:
+    # A contract's title at the head of its first page, which the other pages carry as their footer.
+    pages = scans(
+        [Styled(FOOTER, y=60), body(1)],
+        *([body(number), Styled(FOOTER, y=735)] for number in (2, 3, 4)),
+    )
+
+    assert pages == [f"{FOOTER}\n\n{BODIES[0]}", *BODIES[1:4]]
+
+
+def test_a_larger_title_that_later_pages_carry_as_their_header_is_kept() -> None:
+    # Found in review: a report's title heads its first page in large type, and every later page
+    # carries it as a small header. Only the title on page 1 is left to say it.
+    title = "สัญญารับทุนวิจัยและพัฒนานวัตกรรม"
+    pages = scans(
+        [Styled(title, size=24, y=130), body(1)],
+        *([Styled(title, y=50), body(number)] for number in (2, 3, 4)),
+    )
+
+    assert pages == [f"{title}\n\n{BODIES[0]}", *BODIES[1:4]]
+
+
+def test_page_numbers_at_different_heights_on_three_pages_in_a_row_are_removed() -> None:
+    # As an appendix's own page numbers sit at a different height on each of its scans.
+    pages = scans(*([body(number), page_number(number, y)] for number, y in zip((1, 2, 3), (700, 750, 725))))
+
+    assert pages == BODIES[:3]
+
+
+def test_a_page_number_printed_twice_on_one_of_three_pages_in_a_row_is_removed_twice() -> None:
+    # As a scan pasted into a page numbered on its own carries its number above the page's.
+    pages = scans(
+        [body(1), page_number(1, 700)],
+        [body(2), page_number(2, 750), Styled("2", x=60, y=690)],
+        [body(3), page_number(3, 725)],
+    )
+
+    assert pages == BODIES[:3]
+
+
+def test_a_page_number_at_another_height_away_from_the_rest_is_removed_when_three_other_pages_have_theirs() -> None:
+    # Page 2 has no number, so page 1's is not on pages in a row with the others; at the foot of
+    # pages 3 to 5, in the bottom band, theirs are furniture.
+    pages = scans(
+        [body(1), page_number(1, 700)],
+        [body(2)],
+        *([body(number), page_number(number, 800)] for number in (3, 4, 5)),
+    )
+
+    assert pages == BODIES[:5]
+
+
+def test_numbers_at_different_heights_on_two_pages_in_a_row_are_kept() -> None:
+    pages = scans(*([body(number), page_number(number, y)] for number, y in zip((1, 2), (700, 750))))
+
+    assert pages == [f"{BODIES[0]}\n\n1", f"{BODIES[1]}\n\n2"]
 
 
 # Text from the text layer is matched exactly, as on a text page

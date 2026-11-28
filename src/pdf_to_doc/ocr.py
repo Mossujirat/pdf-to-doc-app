@@ -741,6 +741,7 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
         size=size,
         in_columns=any(gap > COLUMN_GAP * size for gap in gaps),
         pieces=_pieces(line),
+        box_height=median(map(_height, line)) * scale,
     )
 
 
