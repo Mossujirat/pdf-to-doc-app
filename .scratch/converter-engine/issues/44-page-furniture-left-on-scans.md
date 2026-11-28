@@ -70,7 +70,7 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 
   The same rule with 5 other pages removes the same rows as rule a.
 - **Decided with the user:**
-  - **Rule a is built,** with 3 other pages, as `_FURTHER_IN_PAGES`. Text that says the same at the other edge stays: on the 10-page contract, the footer of pages 2–10 is the title at the top of pages 1 and 2.
+  - **Rule a is built,** with 3 other pages, the count `_FURTHER_IN_PAGES` uses. Text that says the same at the other edge stays: on the 10-page contract, the footer of pages 2–10 is the title at the top of pages 1 and 2.
   - **`_ALIKE` stays at 0.9 everywhere.** Rule b loses content. Rule c gains 4 rows in one certificate, and 4 samples cannot show that two body lines a word apart at a page's foot are safe. The garbled footer stays.
   - **Rule d is built with 3 pages in a row,** not 2. A lone number on 2 consecutive pages is too likely to be content.
   - **No rule for page numbers OCR misreads as a letter.** Nothing tells such a letter from content.
@@ -89,7 +89,7 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 
 - **Rule a:** `layout._furniture_read_alike` now also takes a row that OCR read near an edge for furniture when it is alike (`_alike`, 0.9) to rows found as furniture at the same edge of `_ANOTHER_HEIGHT_PAGES` (3) other OCR pages, at any height within `_OCR_EDGE_REACH`. Pages that are copies of one page do not count for each other, as in ticket 22's rules.
 - **Rule d:** `layout._page_numbers_in_a_row` takes rows that are only a page number for furniture when they follow the pages at the same edge of `_PAGE_NUMBERS_IN_A_ROW` (3) OCR pages in a row, at any height within the reach.
-- **Tests:** `test_ocr_furniture.py` gained 5 fast tests through the conversion function with `FakeEngine`:
+- **Tests:** `test_ocr_furniture.py` gained 5 fast tests through the conversion function with `FakeEngine`, and 2 more in review (below):
   - a footer at another height on one page goes when 3 other pages have it as furniture;
   - it stays when 2 other pages have it;
   - a heading that says what other pages' footer says stays;
@@ -114,4 +114,16 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 - **`corpus/README.md`** says to leave out furniture at another height too.
 - **What is left** is ticket 48.
 - **Status is `ready-for-human`,** not done, until the release: the known limitation in `releases.py` still points here, and `test_every_known_limitation_stands_for_open_tickets` needs its ticket open. When the release is written, the limitation points to 48 with its wording kept, and this ticket is closed. Ticket 38 waits the same way.
+
+**2026-11-28, after code review (two axes)**
+
+- **Spec found a real fault:** when one page held two rows of the same page number at the same edge, rule d kept only the last, so the first stayed. Both go now. A new test of a number printed twice on one of three pages fails without the fix.
+- **Spec: rule a takes page numbers too.** A page number at another height goes when 3 other pages have the same page numbers as furniture, even on pages not in a row with it. This is kept, as rule a's own case of furniture on other pages, and a new test pins it.
+- **Spec: rule a counts only furniture `_furniture_read_alike` found,** not rows `_furniture_key` matched exactly. Left as it is: in the band, such rows are found both ways.
+- **Standards:**
+  - **Fixed:** stray lines at the end of ticket 48, and a constant misnamed in this ticket's decisions.
+  - **Fixed:** rule a is its own function, `_at_another_height`. Rule d sorts the pages once into runs. The test helper `page_number` sits with the others. `remove_page_furniture`'s docstring mentions furniture at another height.
+  - **Left:** the `ready-for-human` status, explained above; and bare heights in the tests, as the file's other tests have them.
+- **Broken on purpose again:** each of 6 breaks fails one or two tests.
+- **The samples' outputs** are the same as before these changes: 1 row as well on the 110-page contract, 8 on the supplement.
 

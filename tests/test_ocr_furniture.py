@@ -24,6 +24,10 @@ def body(number: int) -> Styled:
     return Styled(BODIES[number - 1], y=BODY_TOP)
 
 
+def page_number(number: int, y: float) -> Styled:
+    return Styled(str(number), x=500, y=y)
+
+
 def scans(*pages: Sequence[Line], overlays: Sequence[list[Styled]] = ()) -> list[str]:
     """The Markdown of scans that the engine reads as the given lines, each scan with its text layer's overlay."""
     layers = list(overlays) or [[] for _ in pages]
@@ -211,15 +215,34 @@ def test_a_heading_that_says_what_the_footer_of_other_pages_says_is_kept() -> No
     assert pages == [f"{FOOTER}\n\n{BODIES[0]}", *BODIES[1:4]]
 
 
-def page_number(number: int, y: float) -> Styled:
-    return Styled(str(number), x=500, y=y)
-
-
 def test_page_numbers_at_different_heights_on_three_pages_in_a_row_are_removed() -> None:
     # As an appendix's own page numbers sit at a different height on each of its scans.
     pages = scans(*([body(number), page_number(number, y)] for number, y in zip((1, 2, 3), (700, 750, 725))))
 
     assert pages == BODIES[:3]
+
+
+def test_a_page_number_printed_twice_on_one_of_three_pages_in_a_row_is_removed_twice() -> None:
+    # As a scan pasted into a page numbered on its own carries its number above the page's.
+    pages = scans(
+        [body(1), page_number(1, 700)],
+        [body(2), page_number(2, 750), Styled("2", x=60, y=690)],
+        [body(3), page_number(3, 725)],
+    )
+
+    assert pages == BODIES[:3]
+
+
+def test_a_page_number_at_another_height_away_from_the_rest_is_removed_when_three_other_pages_have_theirs() -> None:
+    # Page 2 has no number, so page 1's is not on pages in a row with the others; at the foot of
+    # pages 3 to 5, in the bottom band, theirs are furniture.
+    pages = scans(
+        [body(1), page_number(1, 700)],
+        [body(2)],
+        *([body(number), page_number(number, 800)] for number in (3, 4, 5)),
+    )
+
+    assert pages == BODIES[:5]
 
 
 def test_numbers_at_different_heights_on_two_pages_in_a_row_are_kept() -> None:

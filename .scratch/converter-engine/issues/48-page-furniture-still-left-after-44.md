@@ -29,5 +29,3 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
 **To decide at triage**
 - Whether a garbled footer can be matched by more than its text, such as its place and size on pages in a row, without taking a repeated heading for furniture.
 - Whether this is worth more rules at all: what is left is a few rows in one certificate and one order.
-</content>
-</invoke>

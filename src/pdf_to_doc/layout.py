@@ -3,6 +3,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
@@ -493,7 +494,7 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     """Drop page furniture: rows at the same edge (top or bottom) that repeat on two or more
     pages, and images of the same size in about the same place at an edge of two or more pages.
     On OCR pages, rows that OCR read alike are furniture too, some of them further in and on
-    three pages or more (see `_furniture_read_alike`).
+    three pages or more, and some at another height on a page or two (see `_furniture_read_alike`).
 
     Page numbers must follow the pages: a printed number repeats only if it
     stays the same distance from the PDF's own page number. A row near the edge
@@ -622,8 +623,8 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
     counts for the other. Pages that share a line or two, as a signatory's name, are not.
 
     Furniture at another height on some page is found too, near the same edge: a row alike what
-    `_ANOTHER_HEIGHT_PAGES` other pages have as furniture, and page numbers on pages in a row (see
-    `_page_numbers_in_a_row`).
+    `_ANOTHER_HEIGHT_PAGES` other pages have as furniture (see `_at_another_height`), and page
+    numbers on pages in a row (see `_page_numbers_in_a_row`).
     """
     readings = [reading for index, page in enumerate(pages) if page.kind == "ocr" for reading in _readings(page, index)]
     body_lines = {index: _body_lines(page) for index, page in enumerate(pages) if page.kind == "ocr"}
@@ -650,7 +651,18 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
                 found.add((reading.page, reading.row))
             elif len(pages_alike) >= _FURTHER_IN_PAGES - 1 and pages_alike & {reading.page - 1, reading.page + 1}:
                 found.add((reading.page, reading.row))
+    return found | _at_another_height(readings, found, copies) | _page_numbers_in_a_row(readings)
+
+
+def _at_another_height(
+    readings: list[_Reading], found: set[tuple[int, int]], copies: Callable[[int, int], bool]
+) -> set[tuple[int, int]]:
+    """The rows alike what `_ANOTHER_HEIGHT_PAGES` other pages have as furniture at the same edge, at
+    any height within the reach, `found` being that furniture. A page number counts too: one set
+    lower on a page goes when other pages have the same page numbers as furniture. Copies of one
+    page do not count for each other."""
     furniture = [reading for reading in readings if (reading.page, reading.row) in found]
+    at_another_height: set[tuple[int, int]] = set()
     for reading in readings:
         pages_alike = {
             other.page
@@ -661,27 +673,29 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
             and not copies(reading.page, other.page)
         }
         if len(pages_alike) >= _ANOTHER_HEIGHT_PAGES:
-            found.add((reading.page, reading.row))
-    return found | _page_numbers_in_a_row(readings)
+            at_another_height.add((reading.page, reading.row))
+    return at_another_height
 
 
 def _page_numbers_in_a_row(readings: list[_Reading]) -> set[tuple[int, int]]:
     """The rows that are only a page number, at the same edge of `_PAGE_NUMBERS_IN_A_ROW` pages in
     a row or more, their numbers the same distance from the PDF's page numbers, at any height."""
-    numbers: dict[tuple[str, int], dict[int, _Reading]] = {}
+    numbers: dict[tuple[str, int], dict[int, list[int]]] = {}
     for reading in readings:
         if reading.offset is not None and not reading.text and not reading.trailing:
-            numbers.setdefault((reading.edge, reading.offset), {})[reading.page] = reading
+            numbers.setdefault((reading.edge, reading.offset), {}).setdefault(reading.page, []).append(reading.row)
     found: set[tuple[int, int]] = set()
-    for by_page in numbers.values():
-        for page, reading in by_page.items():
-            first, last = page, page
-            while first - 1 in by_page:
-                first -= 1
-            while last + 1 in by_page:
-                last += 1
-            if last - first + 1 >= _PAGE_NUMBERS_IN_A_ROW:
-                found.add((reading.page, reading.row))
+    for rows_by_page in numbers.values():
+        pages = sorted(rows_by_page)
+        runs = [[pages[0]]]
+        for page in pages[1:]:
+            if page == runs[-1][-1] + 1:
+                runs[-1].append(page)
+            else:
+                runs.append([page])
+        for run in runs:
+            if len(run) >= _PAGE_NUMBERS_IN_A_ROW:
+                found.update((page, row) for page in run for row in rows_by_page[page])
     return found
 
 
