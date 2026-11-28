@@ -12,7 +12,7 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
 
 **Blocked by:** none
 
-**Status:** needs-triage
+**Status:** ready-for-human
 
 **Split from:** ticket 22, on 2026-11-11. Its comment of that day holds the measurements.
 
@@ -42,4 +42,76 @@ Junk rows read in initials at the foot of the page are ticket 38's.
   - 2 rows read unsurely on the 110-page contract;
   - single letters on the supplement.
 - **The furniture rows this ticket lists** were not measured again. Ticket 38 changed no row rule, only pictures and the rows read in them.
+
+**2026-11-28, grilled**
+
+- **Measured again** on `main` e4ffcc5, with ticket 38. The four samples were converted once on this machine, which took 18 minutes. The rows that reach `page_blocks` were pickled, and the rules were then tried on them offline. Numbers only.
+- **What is left near the edges of OCR pages:**
+  - **The 10-page contract:** no furniture, only the cover's contract number, on one page.
+  - **The 5-page agreement:** none.
+  - **The 110-page contract:**
+    - the form footer on its first page, at 0.844 of the page's height where the other 52 pages have it at 0.820;
+    - a company certificate's footer, read garbled, in about 13 rows over its 7 pages;
+    - the page numbers of an order on 2 pages, plus one OCR misread as a letter.
+  - **The 34-page supplement:**
+    - 6 rows of its issuer's logo and letterhead, at other heights or garbled;
+    - the page numbers of 3 consecutive pages, at 0.842, 0.887 and 0.850;
+    - form names printed once.
+  - **The single letters at the supplement's foot,** recorded in `.scratch/pictures-inside-scans/issues/04`, were not found this time.
+- **Rules tried,** and what each removes beyond `main`. Every row removed was read.
+
+  | Rule | Removes as well | Content lost |
+  | --- | --- | --- |
+  | a. Alike (0.9, as now) to furniture found at the same edge of 3 other pages or more, at any height within the reach | 110-page: 1 (the first page's footer). Supplement: 5 (logo and letterhead; first counted 6, see below) | none |
+  | b. `_ALIKE` 0.8 everywhere | 110-page: 6. Supplement: 1 | **yes:** the certificate's list heading on 2 pages, which ticket 22 kept as content |
+  | c. 0.8 or 0.85 at the bottom only | 110-page: 4 (the certificate's footer) | none on the samples |
+  | d. Rows that are only a page number, following the pages, at the same edge of 3 pages in a row, at any height within the reach | Supplement: 3 | none |
+  | d′. The same on 2 pages in a row | Supplement: 3. 110-page: 2 | none |
+
+  The same rule with 5 other pages removes the same rows as rule a.
+- **Decided with the user:**
+  - **Rule a is built,** with 3 other pages, as `_FURTHER_IN_PAGES`. Text that says the same at the other edge stays: on the 10-page contract, the footer of pages 2–10 is the title at the top of pages 1 and 2.
+  - **`_ALIKE` stays at 0.9 everywhere.** Rule b loses content. Rule c gains 4 rows in one certificate, and 4 samples cannot show that two body lines a word apart at a page's foot are safe. The garbled footer stays.
+  - **Rule d is built with 3 pages in a row,** not 2. A lone number on 2 consecutive pages is too likely to be content.
+  - **No rule for page numbers OCR misreads as a letter.** Nothing tells such a letter from content.
+  - **Furniture on one page only stays,** such as a cover's contract number or a form name printed once. Nothing tells it from content, and some of it, such as a contract number, is useful to the reader.
+  - **No content may be lost:** every row a new rule removes on the samples is read, as in ticket 22. Furniture is left rather than risk it.
+- **Tests:** fast tests through the conversion function with `FakeEngine`, each failing without its rule:
+  - a first page's footer at another height goes when the same footer is furniture on 3 other pages, and stays with 2;
+  - the same text as a footer, at the top as a heading, stays;
+  - page numbers at different heights go on 3 pages in a row, and stay on 2.
+
+  The synthetic corpus does not change. The samples are checked again from this round's pickles, with no new OCR, and the pickles are deleted afterwards.
+- **What is left goes to a new ticket 48,** and this ticket is closed when built: the garbled certificate footer, page numbers on 2 pages, and a misread page number. The known limitation keeps its wording, and points to 48 when the release is written.
+- **Deploy:** not yet. The user chose to deploy once tickets 45, 47 and 48 are done too, in one release with ticket 38 (PR #32) and this one.
+
+**2026-11-28, implemented on branch `fix/page-furniture-left-on-scans`**
+
+- **Rule a:** `layout._furniture_read_alike` now also takes a row that OCR read near an edge for furniture when it is alike (`_alike`, 0.9) to rows found as furniture at the same edge of `_ANOTHER_HEIGHT_PAGES` (3) other OCR pages, at any height within `_OCR_EDGE_REACH`. Pages that are copies of one page do not count for each other, as in ticket 22's rules.
+- **Rule d:** `layout._page_numbers_in_a_row` takes rows that are only a page number for furniture when they follow the pages at the same edge of `_PAGE_NUMBERS_IN_A_ROW` (3) OCR pages in a row, at any height within the reach.
+- **Tests:** `test_ocr_furniture.py` gained 5 fast tests through the conversion function with `FakeEngine`:
+  - a footer at another height on one page goes when 3 other pages have it as furniture;
+  - it stays when 2 other pages have it;
+  - a heading that says what other pages' footer says stays;
+  - page numbers at different heights go on 3 pages in a row;
+  - they stay on 2.
+- **Checked by breaking the code on purpose:** each break fails exactly one test.
+
+  | Broken | Test that fails |
+  | --- | --- |
+  | no rule a | the footer on 3 other pages |
+  | rule a with 2 other pages | the footer on 2 other pages |
+  | rule a at either edge | the heading |
+  | no rule d | page numbers on 3 pages |
+  | rule d on 2 pages | numbers on 2 pages |
+- **On the samples,** from the rows pickled while grilling, numbers only. Every row removed as well was read; none is content, and no row comes back.
+  - **The 110-page contract:** 1 row as well, its first page's form footer.
+  - **The 34-page supplement:** 8 rows as well, 5 of the letterhead and 3 page numbers.
+  - **The 10-page contract and the 5-page agreement:** unchanged.
+  - **A correction to the grilling's count:** rule a was counted at 6 rows on the supplement. One of them, inside the top band, is already removed on `main`, by `_furniture_key`, which the grilling's trial left out. So 5.
+- **The corpus:** unchanged. The harness gives every row the same as `main` e4ffcc5.
+- **Checks:** `uv run pytest`: 812 passed, 1 skipped. `-m ocr`: 32 passed. `mypy` is clean.
+- **`corpus/README.md`** says to leave out furniture at another height too.
+- **What is left** is ticket 48.
+- **Status is `ready-for-human`,** not done, until the release: the known limitation in `releases.py` still points here, and `test_every_known_limitation_stands_for_open_tickets` needs its ticket open. When the release is written, the limitation points to 48 with its wording kept, and this ticket is closed. Ticket 38 waits the same way.
 

@@ -64,6 +64,16 @@ _ALIKE_LENGTH = 8
 # page, as on the pages of researchers' résumés, is its content. On the sample contracts such
 # labels sat at 12-14% on alternate pages.
 _FURTHER_IN_PAGES = 3
+# A row that says alike what was found as furniture at the same edge of at least this many other
+# OCR pages is furniture at any height within the reach, as a form's footer that sits lower on a
+# contract's first page, or a letterhead set lower on one page. On the sample contracts
+# (2026-11-28), this found 6 such rows and no content; at 5 pages, the same 6.
+_ANOTHER_HEIGHT_PAGES = 3
+# Rows that are only a page number, near the same edge of at least this many OCR pages in a row,
+# their numbers following the pages, are page numbers at any height within the reach: an
+# appendix's own numbers sat at 84-89% of the height on three scans of a sample (2026-11-28).
+# On two pages, a lone number at the head of each is too likely content.
+_PAGE_NUMBERS_IN_A_ROW = 3
 _DIGIT = re.compile(r"\d")  # Thai digits too
 # A numbered list item starts with "1.", "1)", "(1)", "1.2" or "1.2.", or with a Thai
 # letter in brackets, "(ก)" or "ก)", followed by a space. "ก." is left out: it is
@@ -610,6 +620,10 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
     as alike as a letterhead OCR misread. Two pages that share half the lines of either's body or more are copies of one page, such as a
     form filled in for each of several people: what repeats on them is their content, so neither
     counts for the other. Pages that share a line or two, as a signatory's name, are not.
+
+    Furniture at another height on some page is found too, near the same edge: a row alike what
+    `_ANOTHER_HEIGHT_PAGES` other pages have as furniture, and page numbers on pages in a row (see
+    `_page_numbers_in_a_row`).
     """
     readings = [reading for index, page in enumerate(pages) if page.kind == "ocr" for reading in _readings(page, index)]
     body_lines = {index: _body_lines(page) for index, page in enumerate(pages) if page.kind == "ocr"}
@@ -635,6 +649,38 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
             if reading.in_band and not reading.trailing and any(other.text == reading.text for other in alike):
                 found.add((reading.page, reading.row))
             elif len(pages_alike) >= _FURTHER_IN_PAGES - 1 and pages_alike & {reading.page - 1, reading.page + 1}:
+                found.add((reading.page, reading.row))
+    furniture = [reading for reading in readings if (reading.page, reading.row) in found]
+    for reading in readings:
+        pages_alike = {
+            other.page
+            for other in furniture
+            if other.edge == reading.edge
+            and other.page != reading.page
+            and _alike(reading, other)
+            and not copies(reading.page, other.page)
+        }
+        if len(pages_alike) >= _ANOTHER_HEIGHT_PAGES:
+            found.add((reading.page, reading.row))
+    return found | _page_numbers_in_a_row(readings)
+
+
+def _page_numbers_in_a_row(readings: list[_Reading]) -> set[tuple[int, int]]:
+    """The rows that are only a page number, at the same edge of `_PAGE_NUMBERS_IN_A_ROW` pages in
+    a row or more, their numbers the same distance from the PDF's page numbers, at any height."""
+    numbers: dict[tuple[str, int], dict[int, _Reading]] = {}
+    for reading in readings:
+        if reading.offset is not None and not reading.text and not reading.trailing:
+            numbers.setdefault((reading.edge, reading.offset), {})[reading.page] = reading
+    found: set[tuple[int, int]] = set()
+    for by_page in numbers.values():
+        for page, reading in by_page.items():
+            first, last = page, page
+            while first - 1 in by_page:
+                first -= 1
+            while last + 1 in by_page:
+                last += 1
+            if last - first + 1 >= _PAGE_NUMBERS_IN_A_ROW:
                 found.add((reading.page, reading.row))
     return found
 

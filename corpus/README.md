@@ -39,7 +39,7 @@ A reference file holds what a reader sees on the page, written as Markdown:
   - `[ตราประทับ]` for a stamp
   - `[ลายมือ]` for handwriting
 - Write an **incomplete table** (see `GLOSSARY.md`) as its label, `[ตารางอาจไม่สมบูรณ์]`, on a line of its own, then its printed lines one by one. The label is not a placeholder: the table's text is transcribed. A table with no rules at all gets no label; write its rows one per line.
-- Leave out page furniture: headers, footers and page numbers that repeat at the same edge on two or more pages, and rows that are only a page counter. The converter drops them. On a scan, also leave out furniture that is printed a little differently on some page, and lines a little further from the edge that repeat on two other pages or more, one of them next to their own.
+- Leave out page furniture: headers, footers and page numbers that repeat at the same edge on two or more pages, and rows that are only a page counter. The converter drops them. On a scan, also leave out furniture that is printed a little differently on some page, and lines a little further from the edge that repeat on two other pages or more, one of them next to their own. Leave out furniture set at another height on some page too, near the same edge: a line that three other pages or more have as furniture, and page numbers that follow the pages on three pages in a row.
 - Line breaks and spacing between paragraphs do not matter.
 - Saving with or without a byte order mark makes no difference.
 
