@@ -75,6 +75,10 @@ KNOWN_LIMITATIONS = (
         ("converter-engine/issues/46-lines-still-lost-unmarked-on-scans.md",),
     ),
     KnownLimitation(
+        "บนหน้าสแกน บางข้อของรายการที่ขึ้นต้นด้วยจุดหรือขีด อาจถูกรวมเข้ากับข้อก่อนหน้าโดยไม่มีอะไรบอก",
+        ("converter-engine/issues/50-list-markers-outside-the-lines-box.md",),
+    ),
+    KnownLimitation(
         'รอยไฮไลต์ไม่ติดมาในข้อความ และโน้ตที่แปะไว้ใน PDF บางไฟล์ก็หายไป ถ้าเป็นเอกสารสแกน เลือก "เก็บหน้าสแกนเป็นภาพ" แล้วจะเห็นรอยเหล่านี้ในไฟล์ Word',
         (
             "converter-engine/issues/20-highlights-and-notes-on-text-pages.md",

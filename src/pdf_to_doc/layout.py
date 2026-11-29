@@ -113,6 +113,7 @@ _BULLET_ITEM = re.compile(rf"^\s*[{_BULLETS}*{SYMBOL_FONT_CHARACTERS}]\s+")
 # - "1)" and "ก)" with no opening bracket: the end of a bracket wrapped onto the row, as in
 #   "(ฉบับที่ / 2)ซึ่ง" or "(ภาคผนวก / ก)ซึ่ง".
 _JOINED_MARKER = re.compile(rf"^\s*(?:\((?:{_NUMBER}|{THAI_CONSONANT})\)|[{_BULLETS}])(?={THAI_WORD_START})")
+_LEADING_BULLET = re.compile(rf"[{_BULLETS}]")
 # Font sizes closer than this (points) count as the same size within a paragraph.
 _SIZE_STEP = 0.5
 # Text this much larger than the body can be a heading; heading sizes closer than
@@ -887,6 +888,18 @@ def with_marker_spaced(text: str) -> str:
     joined to the word after it, so that the row is a list item as on a text page."""
     marker = _JOINED_MARKER.match(text)
     return f"{text[: marker.end()]} {text[marker.end() :]}" if marker else text
+
+
+def with_bullet(text: str) -> str:
+    """The text a row starts with as OCR read it, where the image shows a list marker set a space
+    from the word: with a bullet put back where OCR lost it, and the space after one it read joined
+    to a word, such as an English one, so that the row starts a list item. As it is when it starts
+    a list item already."""
+    if _starts_list_item(text):
+        return text
+    text = text.lstrip()
+    joined = _LEADING_BULLET.match(text)
+    return f"{text[: joined.end()]} {text[joined.end() :]}" if joined else f"• {text}"
 
 
 def _body_size(pages: list[PageRows]) -> float:
