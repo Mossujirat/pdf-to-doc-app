@@ -18,7 +18,7 @@ from generate import (
     in_blocks,
 )
 from markdown_reader import page_texts
-from pdf_builder import LEFT, LINE_HEIGHT, TOP, Drawn, Rotated, Scan, Styled, pdf, remapped
+from pdf_builder import LEFT, LINE_HEIGHT, TOP, CheckBox, Drawn, Rotated, Scan, Styled, pdf, remapped
 
 from pdf_to_doc import ConversionResult, convert
 from pdf_to_doc.cli import main
@@ -1052,3 +1052,139 @@ def test_the_end_of_a_bracket_wrapped_onto_a_row_inside_a_list_item_carries_on_t
     pages = markdown_pages(convert(pdf(Scan(["ภาพสแกน"], dpi=50)), ocr=engine))
 
     assert pages == [f"- (1) ผู้รับทุนต้องปฏิบัติตามเอกสาร {joined}"]
+
+
+# List markers that OCR does not read at all: PaddleOCR boxes a bullet or dash with its line but
+# reads no text for it, so the box starts at the marker, as its siblings' do (ticket 45). The
+# marker's ink, on the scan, puts it back.
+
+FIRST_DUTY = "ส่งรายงานความก้าวหน้า"
+SECOND_DUTY = "ส่งรายงานฉบับสมบูรณ์"
+
+
+def test_an_item_whose_bullet_ocr_did_not_read_is_still_a_list_item() -> None:
+    scan = Scan([DUTIES, f"• {FIRST_DUTY}", f"• {SECOND_DUTY}"])
+    engine = FakeEngine([DUTIES, FIRST_DUTY, f"• {SECOND_DUTY}"])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}\n\n- {FIRST_DUTY}\n- {SECOND_DUTY}"]
+
+
+@pytest.mark.parametrize("marker", ["–", "-", "•"])
+@pytest.mark.parametrize("size", [12, 16])
+def test_an_item_whose_dash_or_bullet_ocr_did_not_read_is_a_list_item_at_any_size(marker: str, size: float) -> None:
+    # The first item, after a line that stops short: nothing but the ink tells it from a paragraph.
+    scan = Scan([Styled(DUTIES, size=size), Styled(f"{marker} {FIRST_DUTY}", size=size)])
+    engine = FakeEngine([Styled(DUTIES, size=size), Styled(FIRST_DUTY, size=size)])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}\n\n- {FIRST_DUTY}"]
+
+
+ROW_BASELINE = TOP + LINE_HEIGHT  # the second line's
+
+
+def test_a_lost_bullet_that_the_box_starts_within_is_found_whole() -> None:
+    # As on a sample's list, where the detector's box started half way across the bullet.
+    scan = Scan([DUTIES, f"• {FIRST_DUTY}"])
+    engine = FakeEngine([DUTIES, Styled(FIRST_DUTY, x=LEFT + 7)])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}\n\n- {FIRST_DUTY}"]
+
+
+def test_a_speck_before_a_lost_bullet_does_not_hide_it() -> None:
+    scan = Scan([DUTIES, Styled(".", size=8, x=LEFT - 2, y=ROW_BASELINE - 4), Styled(f"• {FIRST_DUTY}", y=ROW_BASELINE)])
+    engine = FakeEngine([DUTIES, FIRST_DUTY])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}\n\n- {FIRST_DUTY}"]
+
+
+@pytest.mark.parametrize(
+    ("drawn", "read", "carried_on"),
+    [
+        # A letter on its own and a space: it rests on the baseline, as every Thai letter does. On
+        # its own, it is no word, so it is uncertain.
+        ([Styled("ณ ที่ทำการของผู้ให้ทุน")], "ณ ที่ทำการของผู้ให้ทุน", "<mark>ณ</mark> ที่ทำการของผู้ให้ทุน"),
+        # A quotation mark floats too, but sits high, against its word.
+        ([Styled("“ส่งรายงาน” ทุกหกเดือน")], "“ส่งรายงาน” ทุกหกเดือน", " “ส่งรายงาน” ทุกหกเดือน"),
+        # A Thai digit and a space, on a wrapped line: as narrow as a bullet, but on the baseline.
+        ([Styled("๕ ปีนับแต่วันที่ลงนาม")], "๕ ปีนับแต่วันที่ลงนาม", "๕ ปีนับแต่วันที่ลงนาม"),
+        # A minus sign floats as a dash does, but against its number.
+        ([Styled("-5 องศาเซลเซียส")], "5 องศาเซลเซียส", " 5 องศาเซลเซียส"),
+        # An em dash, wider than a dash, starts no list item on a text page either.
+        ([Styled(f"— {FIRST_DUTY}")], FIRST_DUTY, FIRST_DUTY),
+        # A footnote's number, set small and high, that the engine did not read.
+        (
+            [Styled("1", size=9, y=ROW_BASELINE - 6), Styled(FIRST_DUTY, x=LEFT + 8, y=ROW_BASELINE)],
+            FIRST_DUTY,
+            FIRST_DUTY,
+        ),
+        # A ring, as a letter breaks into when printed faint, or a hollow bullet: only solid ink is
+        # taken for a lost marker.
+        (
+            [Styled("o", size=9, y=ROW_BASELINE - 3), Styled(FIRST_DUTY, x=LEFT + 8, y=ROW_BASELINE)],
+            FIRST_DUTY,
+            FIRST_DUTY,
+        ),
+        # A rule that reaches into the line's box from its left, cut off where the box is looked
+        # into, as a logo's stroke was on a sample.
+        ([Styled("—", x=LEFT - 12.5, y=ROW_BASELINE), Styled(FIRST_DUTY, x=LEFT + 8, y=ROW_BASELINE)], FIRST_DUTY, FIRST_DUTY),
+        # A speck the detector boxed with the line, a little apart from it.
+        (
+            [Styled(".", size=12, y=ROW_BASELINE - 5), Styled(FIRST_DUTY, x=LEFT + 8, y=ROW_BASELINE)],
+            FIRST_DUTY,
+            FIRST_DUTY,
+        ),
+    ],
+)
+def test_a_row_that_starts_with_no_lost_marker_carries_on_as_read(drawn: list[Styled], read: str, carried_on: str) -> None:
+    scan = Scan([DUTIES, *drawn])
+    engine = FakeEngine([DUTIES, read])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}{carried_on}"]
+
+
+def test_a_bullet_read_joined_where_the_ink_shows_a_space_after_it_is_not_put_back_twice() -> None:
+    # Joined to a word in English, the bullet is no marker by its text alone (ticket 43).
+    scan = Scan([DUTIES, "• Progress report"])
+    engine = FakeEngine([DUTIES, "•Progress report"])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES}\n\n- Progress report"]
+
+
+def test_a_line_wrapped_under_a_hanging_indent_or_flush_left_carries_on_its_item() -> None:
+    # Neither has ink where a marker would be: the wrapped line's box starts at its first letter.
+    lines: list[str | Styled] = [
+        f"• {FIRST_DUTY}ให้ผู้ให้ทุนทราบ",
+        Styled("ทุกหกเดือนจนจบโครงการ", x=LEFT + 10),
+        f"• {SECOND_DUTY}ให้ผู้ให้ทุนตรวจ",
+        "ภายในสามสิบวันหลังจบโครงการ",
+    ]
+    engine = FakeEngine(lines)
+
+    pages = markdown_pages(convert(pdf(Scan(lines)), ocr=engine))
+
+    assert pages == [
+        f"- {FIRST_DUTY}ให้ผู้ให้ทุนทราบทุกหกเดือนจนจบโครงการ\n- {SECOND_DUTY}ให้ผู้ให้ทุนตรวจภายในสามสิบวันหลังจบโครงการ"
+    ]
+
+
+def test_a_check_box_that_starts_a_row_is_no_lost_marker() -> None:
+    # PaddleOCR takes the box into the text beside it, and reads none for it.
+    choice = "โครงการเดี่ยว"
+    scan = Scan([DUTIES, CheckBox(LEFT, ROW_BASELINE, "none", size=16), Styled(choice, x=LEFT + 20, y=ROW_BASELINE)])
+    engine = FakeEngine([DUTIES, choice])
+
+    pages = markdown_pages(convert(pdf(scan), ocr=engine))
+
+    assert pages == [f"{DUTIES} ☐ {choice}"]

@@ -486,6 +486,45 @@ LIST_MARKER_DOCUMENTS = (
             ),
         ),
     ),
+    # A dash list and a bullet list on a scan, every marker a full space from its word, as on a
+    # scanned contract (ticket 45). PaddleOCR boxes some of the markers with their line, short items'
+    # bullets most often, but reads no text for them. The long items wrap under a hanging indent.
+    SyntheticDocument(
+        name="list-markers-lost-scans",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=scanned(
+                    [
+                        "เอกสารที่ต้องส่งมีดังนี้",
+                        "– แผนงาน",
+                        "– รายงานผลการดำเนินงานประจำปีพร้อมสรุปค่าใช้จ่าย",
+                        Styled("และเอกสารประกอบทุกฉบับ", x=85),
+                        "– บันทึกการประชุม",
+                        "",
+                        "สิ่งที่ต้องเก็บไว้มีดังนี้",
+                        "• ผลงานวิจัย",
+                        "• ข้อมูลดิบ",
+                        "• รายงานการเงินของโครงการพร้อมใบเสร็จรับเงิน",
+                        Styled("ทุกฉบับตามที่ผู้ให้ทุนกำหนด", x=82),
+                        "• สัญญาฉบับนี้",
+                    ],
+                    seed=51,
+                ),
+                reference=(
+                    "เอกสารที่ต้องส่งมีดังนี้\n\n"
+                    "- แผนงาน\n"
+                    "- รายงานผลการดำเนินงานประจำปีพร้อมสรุปค่าใช้จ่ายและเอกสารประกอบทุกฉบับ\n"
+                    "- บันทึกการประชุม\n\n"
+                    "สิ่งที่ต้องเก็บไว้มีดังนี้\n\n"
+                    "- ผลงานวิจัย\n"
+                    "- ข้อมูลดิบ\n"
+                    "- รายงานการเงินของโครงการพร้อมใบเสร็จรับเงินทุกฉบับตามที่ผู้ให้ทุนกำหนด\n"
+                    "- สัญญาฉบับนี้"
+                ),
+            ),
+        ),
+    ),
 )
 
 CLAUSES = [

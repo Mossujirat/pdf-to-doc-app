@@ -28,8 +28,10 @@ from pdf_to_doc.layout import (
     Row,
     next_to,
     stands_in,
+    with_bullet,
     with_marker_spaced,
 )
+from pdf_to_doc.markers import lost_marker
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, coloured_ink, ring_in_colour
 from pdf_to_doc.thai import UPPER_MARK
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
@@ -393,10 +395,15 @@ def _ocr_page(
     for part_rules in rules.parts:
         taken, outside = _part_ruled(part_rules, outside, unit, reach)
         incomplete.append(taken)
-    lines_by_table = [printed_lines(tuple(boxes)) for boxes in incomplete if boxes]
+    pixels = _pixels(image)
+
+    def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
+        return [_line_with_marker_found(line, pixels, unit / _BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
+
+    lines_by_table = [with_markers(printed_lines(tuple(boxes))) for boxes in incomplete if boxes]
     read = tuple(box for box in outside if not isinstance(box, _LayerRow))
     parts = _reading_parts(read, tuple(box for box in outside if isinstance(box, _LayerRow)))
-    lines_by_part = [printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow))) for part in parts]
+    lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
     lines = [line for part_lines in lines_by_part for line in part_lines]
     lines_in_cells = {cell: printed_lines(tuple(boxes_in_cell)) for cell, boxes_in_cell in in_cells.items()}
     # The font size is told by the engine's boxes; a text-layer row's height is its own font's.
@@ -752,6 +759,16 @@ def _line_with_marker_spaced(line: list[TextBox]) -> list[TextBox]:
     if isinstance(first, _LayerRow):
         return line
     return [replace(first, text=with_marker_spaced(first.text)), *line[1:]]
+
+
+def _line_with_marker_found(line: list[TextBox], pixels: np.ndarray, size: float) -> list[TextBox]:
+    """The line with a bullet put back where the engine boxed a list marker with the line but read
+    no text for it, as its ink shows (see `markers.lost_marker`). A text-layer row's text is exact,
+    and a check box is no marker, so both stay as they are. `size` is the font size, in pixels."""
+    first = line[0]
+    if isinstance(first, _LayerRow) or first.text in (TICKED, EMPTY) or not lost_marker(pixels, first.box, size):
+        return line
+    return [replace(first, text=with_bullet(first.text)), *line[1:]]
 
 
 def _reads_better(boxes: tuple[TextBox, ...], row: Row, scale: float) -> bool:

@@ -166,3 +166,15 @@ def test_list_markers_that_paddleocr_reads_joined_to_their_word_still_start_list
     reference = (SYNTHETIC / "list-markers-scans" / reference_file_name(1)).read_text(encoding="utf-8-sig")
     assert list_item_flags(page) == list_item_flags(reference)
     assert score_page(page, reference).cer < OCR_PAGE_MAX_CER
+
+
+@pytest.mark.ocr
+def test_list_markers_that_paddleocr_does_not_read_still_start_list_items() -> None:
+    # PaddleOCR boxes them with their line but reads no text for them (ticket 45): without their ink
+    # on the scan, the whole bullet list ran on from the line before it, as one paragraph.
+    markdown = convert((SYNTHETIC / "list-markers-lost-scans.pdf").read_bytes()).output.decode("utf-8")
+
+    [page] = markdown_page_texts(markdown)
+    reference = (SYNTHETIC / "list-markers-lost-scans" / reference_file_name(1)).read_text(encoding="utf-8-sig")
+    assert list_item_flags(page) == list_item_flags(reference)
+    assert score_page(page, reference).cer < OCR_PAGE_MAX_CER
