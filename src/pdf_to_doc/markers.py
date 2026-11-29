@@ -30,6 +30,7 @@ class _Blot(NamedTuple):
     def foot(self) -> int:
         return self.y + self.height
 
+
 # A pixel darker than this grey level is ink, as for check boxes and a table's rules.
 _INK = 160
 # How far into a line's box, in font sizes, its first mark is looked for, and how far before the
