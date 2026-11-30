@@ -47,6 +47,6 @@
 - **Fixed:** `next_to`'s reach is named `reach`, not `rows`, which read as a list of rows. The comment on `PlacedImage.in_scan` now says its box hugs the ink, so it reaches further.
 - **Checked, not a fault:** Spec said the text-page test would not catch the scan's reach leaking to text pages. It would: at 1.5 rows, 1.08 rows is beside the row, and breaking it so made the test fail (see above).
 - **Left, recorded:**
-  - **Row height:** the ink search takes the font size from all the engine's boxes, and page layout from its printed lines once junk is dropped. Near the 1.5 limit the two could still disagree. This was so before this ticket, at one row.
+  - **Row height:** the ink search takes the font size from all the engine's boxes, and page layout from its printed lines once junk is dropped. Near the 1.5 limit the two could still disagree. This was so before this ticket, at one row. The user moved the fix to ticket 02.
   - **Page furniture** keeps one row (see above).
   - **Untested:** a drawn picture on an OCR page that is not a scan, and a picture below its row. Both take the same code as the tested cases.

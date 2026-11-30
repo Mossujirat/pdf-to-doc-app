@@ -22,6 +22,10 @@
 - [ ] **Scans only,** and only beside a row `SIGNATURE_LINE` matches, as in ticket 03.
 - [ ] **Not twice:** ink that lies in a picture found that a placeholder stands for adds nothing, as in ticket 03.
 - [ ] **The constants say where they come from,** and that they were tried on 13 rows to sign on, 2 of them blank.
+- [ ] **Rows judged as page layout judges them,** from ticket 01's spec review, moved here by the user on 2026-11-30.
+  - **Today:** the ink search sets out its rows to sign on with a font size taken from the median height of every box the engine read, junk and unsure boxes included (`ocr._ink_beside_rows_to_sign_on`). Page layout takes it from the median height of the printed lines, once junk is dropped and the text layer is merged (`ocr._ocr_page`).
+  - **Why it matters:** the two sizes can differ, so near the 1.5-row reach the ink search and page layout can still disagree on whether a mark is beside its row. Ticket 01's "so the two never disagree" holds for the reach only.
+  - **The fix:** the ink search uses the same rows, or the same font size, that page layout will use. A test with junk boxes that would change the median shows the two agree.
 
 **What it becomes**
 - [ ] A picture on the page, whose kind ticket 24's rules give: a small one is `[ลายเซ็น]`.
