@@ -264,7 +264,7 @@ class PageRows:
 def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
     """The blocks of each page: page furniture removed, rows grouped into headings,
     list items and paragraphs. Headings come from text pages only."""
-    pages = remove_page_furniture([replace(page, rows=_join_on_baselines(page.rows)) for page in pages])
+    pages = remove_page_furniture([replace(page, rows=join_on_baselines(page.rows)) for page in pages])
     line_gap = _usual_line_gap(pages)
     groups_by_page = [_group_rows(page, line_gap) for page in pages]
     text_pages = [(groups, page) for groups, page in zip(groups_by_page, pages) if page.kind == "text"]
@@ -480,7 +480,7 @@ def _heading_levels(groups: list[list[Row]], body_size: float) -> dict[float, in
     return levels
 
 
-def _join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
+def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
     """Rejoin pieces of one printed line.
 
     PyMuPDF splits a printed line at wide gaps, such as tab stops, into separate

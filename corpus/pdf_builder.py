@@ -100,12 +100,12 @@ class Picture:
     """An image below the line before, `width` by `height` points.
 
     A photo fills its box with colour, and a dark photo is of a building at night: a dark wall
-    with rows of lit windows. A signature is a scribble in blue ink, a stamp
-    a red ring and a chart a round pie, each on a transparent ground, as scanned ones
-    are pasted in.
+    with rows of lit windows. A signature is a scribble in blue ink, a black signature the same
+    scribble in black ink, a stamp a red ring and a chart a round pie, each on a transparent
+    ground, as scanned ones are pasted in.
     """
 
-    kind: Literal["photo", "dark photo", "signature", "stamp", "chart"]
+    kind: Literal["photo", "dark photo", "signature", "black signature", "stamp", "chart"]
     width: float
     height: float
     x: float = LEFT
@@ -350,14 +350,15 @@ def _picture(picture: Picture) -> bytes:
             lit = ((x * 6) % 1 > 1 / 6) & ((x * 6) % 1 < 5 / 6) & ((y * 5) % 1 > 1 / 6) & ((y * 5) % 1 < 5 / 6)
             grey = np.where(lit, 225, 50)
             rgba[...] = np.stack([grey, grey, grey, np.full_like(grey, 255)], axis=-1)
-        case "signature":
+        case "signature" | "black signature":
             # Loops along a wavering line, as a pen leaves them.
             t = np.linspace(0, 1, 4000)
             curve_x = 0.05 + 0.9 * t + 0.03 * np.sin(t * 60)
             curve_y = 0.5 + 0.3 * np.sin(t * 23) * np.cos(t * 5)
             pen = max(1, round(1.2 * zoom))
+            pen_ink = (25, 45, 160, 255) if picture.kind == "signature" else (30, 30, 35, 255)
             for cx, cy in zip((curve_x * width).astype(int), (curve_y * height).astype(int)):
-                rgba[max(0, cy - pen) : cy + pen, max(0, cx - pen) : cx + pen] = (25, 45, 160, 255)
+                rgba[max(0, cy - pen) : cy + pen, max(0, cx - pen) : cx + pen] = pen_ink
         case "stamp":
             # A ring with a thinner ring inside it, and a mark in the middle.
             ink = ((radius > 0.82) & (radius < 0.96)) | ((radius > 0.62) & (radius < 0.68)) | (radius < 0.12)

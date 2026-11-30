@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from fake_ocr import Boxed, FakeEngine, FakePictures, Sideways, UpsideDown
+from fake_ocr import Boxed, FakeEngine, FakePictures, Sideways, UpsideDown, Unsure
 from generate import CLAUSES, SIGNATURE, SIGNATURE_LINE
 from markdown_reader import page_texts
-from pdf_builder import FONT_SIZE, TOP, Drawn, Picture, Scan, Styled, pdf
+from pdf_builder import FONT_SIZE, TOP, Drawn, Grid, Picture, Scan, Styled, pdf
 
 from pdf_to_doc import ModelsMissing, convert
 from pdf_to_doc.ocr_models import DETECTOR, THAI_RECOGNISER
@@ -18,7 +18,7 @@ from pdf_to_doc.paddle import default_picture_finder
 from pdf_to_doc.pictures import NoPictures
 
 # Lines that both the PDF builder and the fake engine lay out.
-Line = str | Styled | Picture
+Line = str | Styled | Picture | Grid
 # Enough body text around a picture for a page of its own.
 BEFORE, AFTER = CLAUSES[:3], CLAUSES[3:]
 # A signing page, and its Markdown once its signature is found.
@@ -240,6 +240,77 @@ def ink_markdown(*pages: Sequence[Line | Boxed]) -> list[str]:
 
 def test_a_blue_signature_beside_a_row_to_sign_on_the_finder_missed_is_a_signature() -> None:
     assert ink_markdown(SIGNING_PAGE) == [SIGNED_PAGE]
+
+
+def test_a_black_signature_the_finder_missed_is_a_signature_and_the_junk_read_in_it_stays() -> None:
+    # Black ink looks the same as print, and most ink OCR leaves unread is print: none of its text goes.
+    signed = Picture("black signature", 140, 45, x=130, y=SIGNED_AT, overlap=14)
+
+    [page] = ink_markdown([*CLAUSES, signed, JUNK, SIGNATURE_LINE])
+
+    assert page.count("[ลายเซ็น]") == 1
+    assert "ฟฦ๏" in page
+
+
+def test_a_small_blue_signature_the_finder_missed_is_a_signature_and_the_junk_read_in_it_goes() -> None:
+    # About 1,100 ink pixels at 150 dpi: ticket 03's floor of 1,500 missed two such on the samples.
+    small = Picture("signature", 60, 20, x=130, y=SIGNED_AT, overlap=8)
+    junk = Boxed("ฟฦ๏", 140, SIGNED_AT + 3, SIGNED_AT + 17, confidence=0.4)
+
+    assert ink_markdown([*CLAUSES, small, junk, SIGNATURE_LINE]) == [SIGNED_PAGE]
+
+
+def test_a_blue_signature_and_a_red_stamp_a_little_apart_stay_two_marks() -> None:
+    # Coloured strokes join only across a pen's lift, as in ticket 03: the stamp lies about 12 points
+    # from the signature's ink, closer than the font size that joins black ink cut apart by print.
+    signed = Picture("signature", 140, 45, x=130, y=SIGNED_AT)
+    stamp = Picture("stamp", 70, 70, x=280, y=SIGNED_AT - 10)
+
+    [page] = ink_markdown([*CLAUSES, signed, stamp, Styled(SIGNATURE_LINE, y=SIGNED_AT + 53)])
+
+    assert page.count("[ลายเซ็น]") == 1
+    assert page.count("[ตราประทับ]") == 1
+
+
+def test_a_name_printed_below_a_row_to_sign_on_and_read_unsurely_is_no_signature() -> None:
+    # Its ink, unread surely, lies beside the row, but begins below the row's foot. A short name: a
+    # longer one is over 8 times as long as it is tall, and goes as a rule would.
+    name = "(นายสมชาย)"
+    lines: list[Line] = [*CLAUSES, "", SIGNATURE_LINE, name]
+    source = pdf(Scan(lines, dpi=100, colour=True))
+
+    result = convert(source, ocr=FakeEngine([*CLAUSES, "", SIGNATURE_LINE, Unsure(name, 0.4)]), pictures=NoPictures())
+
+    [page] = page_texts(result.output.decode("utf-8"))
+    assert "[ลายเซ็น]" not in page
+    assert "[รูปภาพ]" not in page
+    assert "สมชาย" in page
+
+
+def test_a_table_rule_beside_a_row_to_sign_on_is_no_signature() -> None:
+    # The rules of a row of empty cells, 400 points long and 12 tall: far longer than wide.
+    rule = Grid(rows=(("", ""),), widths=(200, 200), heights=((0, 12.0),))
+
+    assert ink_markdown([*CLAUSES, "", rule, SIGNATURE_LINE]) == ["".join(CLAUSES) + "\n\n" + SIGNATURE_LINE]
+
+
+def test_a_dark_block_beside_a_row_to_sign_on_is_no_signature() -> None:
+    # A dark photo's wall covers most of its box, as a QR code's blocks do.
+    block = Picture("dark photo", 60, 40, x=130, y=SIGNED_AT)
+
+    assert ink_markdown([*CLAUSES, block, SIGNATURE_LINE]) == ["".join(CLAUSES) + "\n\n" + SIGNATURE_LINE]
+
+
+def test_a_row_to_sign_on_with_nothing_signed_gets_no_placeholder() -> None:
+    assert ink_markdown([*CLAUSES, "", SIGNATURE_LINE]) == ["".join(CLAUSES) + "\n\n" + SIGNATURE_LINE]
+
+
+def test_ink_is_judged_beside_the_rows_page_layout_gets_not_its_junk() -> None:
+    # Seven short boxes of junk read in the signature: counted with the lines' boxes, as the ink search
+    # once did, they made the page's font size a quarter of its own, and the signature too far away.
+    junk = [Boxed("ฯ", 140 + 15 * index, 365, 371, confidence=0.3) for index in range(7)]
+
+    assert ink_markdown([*signed_rows_apart(0.63), *junk]) == [SIGNED_PAGE]
 
 
 def test_blue_ink_the_finder_missed_a_row_and_a_bit_above_its_row_is_a_signature() -> None:
