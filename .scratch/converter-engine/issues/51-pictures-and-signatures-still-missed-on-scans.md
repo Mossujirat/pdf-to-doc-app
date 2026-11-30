@@ -1,0 +1,26 @@
+# 51: Pictures and signatures still missed on scans
+
+**Parent:** Converter engine and CLI (v1) spec, in this feature folder.
+
+**What goes wrong:** On a scan read with OCR, some pictures get no placeholder, so the Markdown gives no sign that they are there:
+- **Logos, pictures and QR codes** that PP-DocLayout_plus-L misses. A logo drawn as a gradient box on a synthetic scan was missed in ticket 02.
+- **Signatures that ticket 47's rules still miss:**
+  - ink that lies wholly below its row to sign on;
+  - ink more than 1.5 rows' height from the row;
+  - ink too faint to count as dark.
+
+**Blocked by:** 47, whose rules set what is still missed
+
+**Status:** needs-triage
+
+**Split from:** ticket 47, on 2026-11-30, at grilling.
+
+**Seen on the samples:**
+- **Logos, pictures and QR codes:** none counted yet. Ticket 05's contact sheets showed only what the model found.
+- **Signatures:** none left on the samples once ticket 47's rules are tried offline. All 9 signed rows to sign on get one.
+
+**Known limitation:** the release that ships ticket 47 points the known limitation on pictures in scans here.
+
+**To decide at triage**
+- Whether a smaller or second layout model finds the logos and QR codes that plus-L misses, and at what cost per page and in memory. The sandbox is already at 3 GiB.
+- How to count the logos and QR codes missed on the samples. The user has to look at pages, since nothing finds them yet.
