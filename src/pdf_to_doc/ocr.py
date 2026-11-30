@@ -18,7 +18,6 @@ from pdf_to_doc.columns import printed_lines, reading_parts
 from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, ruled_tables
 from pdf_to_doc.layout import (
     COLUMN_GAP,
-    SIGNATURE_LINE,
     CellLine,
     PageRows,
     PlacedImage,
@@ -26,7 +25,7 @@ from pdf_to_doc.layout import (
     PlacedTable,
     RawCell,
     Row,
-    next_to,
+    beside_a_row_to_sign_on,
     stands_in,
     with_bullet,
     with_marker_spaced,
@@ -184,9 +183,9 @@ def read_page(engine: OcrEngine, image: PageImage, text_layer: PageRows, finder:
 
 
 def _ink_beside_rows_to_sign_on(image: PageImage, boxes: tuple[TextBox, ...]) -> tuple[FoundPicture, ...]:
-    """The marks of coloured ink beside a row to sign on, as near as page layout counts a signature
-    beside one (see `layout.next_to`): signatures in blue pen, as most are, which the finder may
-    miss. Coloured print elsewhere on the page is not looked at."""
+    """The marks of coloured ink beside a row to sign on, as near as page layout counts a picture
+    found in a scan beside one (see `layout.beside_a_row_to_sign_on`): signatures in blue pen, as
+    most are, which the finder may miss. Coloured print elsewhere on the page is not looked at."""
     texts = [box for box in boxes if box.text.strip()]
     if not texts:
         return ()
@@ -194,11 +193,10 @@ def _ink_beside_rows_to_sign_on(image: PageImage, boxes: tuple[TextBox, ...]) ->
     # Each printed line as a row in the image's pixels, as `_row` sets it out in points; at a scale of
     # one point a pixel, so that page layout's own tests can judge it.
     rows = [_row(line, 1.0, size) for line in printed_lines(tuple(texts))]
-    rows = [row for row in rows if SIGNATURE_LINE.search(row.text)]
     return tuple(
         FoundPicture(mark, "ink")
         for mark in coloured_ink(_pixels(image), image.dpi)
-        if any(next_to(PlacedImage(*mark), row) for row in rows)
+        if any(beside_a_row_to_sign_on(PlacedImage(*mark, in_scan=True), row) for row in rows)
     )
 
 

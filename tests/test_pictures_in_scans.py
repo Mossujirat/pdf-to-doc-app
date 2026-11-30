@@ -10,7 +10,7 @@ import pytest
 from fake_ocr import Boxed, FakeEngine, FakePictures, Sideways, UpsideDown
 from generate import CLAUSES, SIGNATURE, SIGNATURE_LINE
 from markdown_reader import page_texts
-from pdf_builder import TOP, Drawn, Picture, Scan, Styled, pdf
+from pdf_builder import FONT_SIZE, TOP, Drawn, Picture, Scan, Styled, pdf
 
 from pdf_to_doc import ModelsMissing, convert
 from pdf_to_doc.ocr_models import DETECTOR, THAI_RECOGNISER
@@ -65,6 +65,39 @@ def test_a_thin_rule_found_as_a_picture_gets_no_placeholder() -> None:
     pages = scan_markdown([*BEFORE, Picture("photo", 400, 6), *AFTER])
 
     assert pages == ["".join(BEFORE) + "\n\n" + "".join(AFTER)]
+
+
+# How far a signature lies from its row to sign on
+
+SIGN_ON_AT = 420.0  # the baseline of the row to sign on
+# The top of that row on a scan, from the engine's box: a row 1.2 font sizes tall, about the middle
+# of a box drawn from 1.1 font sizes over the baseline to 0.4 under it. The font size is a row's height.
+SIGN_ON_TOP = SIGN_ON_AT - 0.95 * FONT_SIZE
+
+
+def signed_rows_apart(rows: float) -> list[Line]:
+    """A signing page whose signature ends this many rows' height above its row to sign on."""
+    height = 45
+    top = SIGN_ON_TOP - rows * FONT_SIZE - height
+    return [*CLAUSES, Picture("signature", 140, height, x=130, y=top), Styled(SIGNATURE_LINE, y=SIGN_ON_AT)]
+
+
+def test_a_signature_found_in_a_scan_a_row_and_a_bit_above_its_row_is_a_signature() -> None:
+    # A box found in a scan hugs the ink: on ticket 02's synthetic scan, a signature a blank line
+    # above its row lay 16.4 points from it, against a row of 14.7.
+    assert scan_markdown(signed_rows_apart(1.2)) == [SIGNED_PAGE]
+
+
+def test_the_same_signature_drawn_in_a_pdf_is_only_an_image() -> None:
+    # A picture drawn in a PDF has a margin of its own, so one row's height is its reach. A text row
+    # is a little taller than a scan's, so this one lies 1.08 rows from it: still past that reach.
+    result = convert(pdf(signed_rows_apart(1.2)), ocr=FakeEngine(), pictures=FakePictures())
+
+    assert page_texts(result.output.decode("utf-8")) == ["".join(CLAUSES) + "\n\n[รูปภาพ]\n\n" + SIGNATURE_LINE]
+
+
+def test_a_picture_found_in_a_scan_two_rows_above_a_row_to_sign_on_is_only_an_image() -> None:
+    assert scan_markdown(signed_rows_apart(2)) == ["".join(CLAUSES) + "\n\n[รูปภาพ]\n\n" + SIGNATURE_LINE]
 
 
 # Text OCR read inside a picture
@@ -207,6 +240,12 @@ def ink_markdown(*pages: Sequence[Line | Boxed]) -> list[str]:
 
 def test_a_blue_signature_beside_a_row_to_sign_on_the_finder_missed_is_a_signature() -> None:
     assert ink_markdown(SIGNING_PAGE) == [SIGNED_PAGE]
+
+
+def test_blue_ink_the_finder_missed_a_row_and_a_bit_above_its_row_is_a_signature() -> None:
+    # Ink is looked for as far out as page layout counts a picture found in a scan beside a row to sign
+    # on. The scribble's ink ends 0.57 rows above its picture's foot, so 1.2 rows above the row here.
+    assert ink_markdown(signed_rows_apart(0.63)) == [SIGNED_PAGE]
 
 
 def test_a_red_stamp_beside_a_row_to_sign_on_the_finder_missed_is_a_stamp() -> None:

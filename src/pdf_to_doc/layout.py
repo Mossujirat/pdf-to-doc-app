@@ -132,6 +132,13 @@ SIGNATURE_LINE = re.compile(r"ลงชื่?อ|ลายมือชื่?�
 # contracts the largest was 199 pt wide and 118 pt tall.
 _SIGNATURE_MAX_WIDTH = 0.4
 _SIGNATURE_MAX_HEIGHT = 0.2
+# A signature lies beside its row to sign on within this many rows' height of it, down the page. A
+# picture drawn in a PDF has a margin of its own, so one row will do; a box found in a scan, by the
+# layout model or round coloured ink, hugs the ink, so lies further out. On ticket 02's synthetic scan,
+# a signature a blank line above its row lay 16.4 points from it, against a row of 14.7; on ticket
+# 47's samples, one blue signature lay just over one row from its row.
+_SIGNING_REACH = 1.0
+_SIGNING_REACH_IN_SCAN = 1.5
 # Images at one edge of two pages are the same furniture when each side differs by
 # less than this share, and their centres by less than this many points each way.
 # Initials signed at the foot of every page of a sample contract moved up to 21 pt.
@@ -237,7 +244,9 @@ class PlacedImage:
     bottom: float
     stamp_like: bool = False  # a ring in colour, as a stamp leaves
     kept_image: KeptImage | None = None  # the picture itself, with images kept
-    in_scan: bool = False  # found inside a scan's image, where OCR read its ink as junk
+    # Found inside a scan's image, where OCR read its ink as junk, and its box hugs the ink, so that
+    # it may lie further from a row to sign on (see `beside_a_row_to_sign_on`).
+    in_scan: bool = False
 
 
 @dataclass(frozen=True)
@@ -343,15 +352,24 @@ def _placeholder(image: PlacedImage, page: PageRows) -> Placeholder | None:
         image.x1 - image.x0 <= _SIGNATURE_MAX_WIDTH * page.width
         and image.bottom - image.top <= _SIGNATURE_MAX_HEIGHT * page.height
     )
-    if small and any(SIGNATURE_LINE.search(row.text) and next_to(image, row) for row in page.rows):
+    if small and any(beside_a_row_to_sign_on(image, row) for row in page.rows):
         return Placeholder("signature", image.kept_image)
     return Placeholder("image", image.kept_image)
 
 
-def next_to(image: PlacedImage, row: Row) -> bool:
-    """Whether the image and the row overlap across the page, and lie less than a row's height apart down it."""
+def beside_a_row_to_sign_on(image: PlacedImage, row: Row) -> bool:
+    """Whether the row is one to sign on and the image lies beside it: within a row's height of it,
+    or within one and a half for a picture found in a scan (see `_SIGNING_REACH_IN_SCAN`)."""
+    reach = _SIGNING_REACH_IN_SCAN if image.in_scan else _SIGNING_REACH
+    return bool(SIGNATURE_LINE.search(row.text)) and next_to(image, row, reach)
+
+
+def next_to(image: PlacedImage, row: Row, reach: float = 1.0) -> bool:
+    """Whether the image and the row overlap across the page, and lie no more than `reach` times
+    the row's height apart down it."""
     across = image.x0 < row.x1 and row.x0 < image.x1
-    down = row.y0 - image.bottom <= row.size and image.top - row.y1 <= row.size
+    gap = reach * row.size
+    down = row.y0 - image.bottom <= gap and image.top - row.y1 <= gap
     return across and down
 
 
