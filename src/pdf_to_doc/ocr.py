@@ -28,6 +28,7 @@ from pdf_to_doc.layout import (
     beside_a_row_to_sign_on,
     join_on_baselines,
     stands_in,
+    under_print,
     with_bullet,
     with_marker_spaced,
 )
@@ -373,9 +374,12 @@ def _ocr_page(
     such as a signer's name printed under a signature, stays. With `find_ink`, marks of ink beside a
     row to sign on are pictures too (see `_ink`), judged beside the very rows page layout gets, unless
     they lie in a picture found that a placeholder stands for: not in one found behind the text, as a
-    layout model took a sample's whole signature block, rows of print and all, for one image. Junk
-    read in coloured ink is dropped as in a picture found, and the rows are set out again without it;
-    black ink looks the same as print, and most ink OCR leaves unread is print, so none of its text is.
+    layout model took a sample's whole signature block, rows of print and all, for one image. Such ink
+    is pen strokes, and a placeholder stands for it however many rows lie over it (see
+    `layout.stands_in`). Junk read in coloured ink is dropped as in a picture found, and the rows are
+    set out again without it; but not where enough rows lie over the ink for a picture to be the page
+    behind them: those rows are print, sure or not. Black ink looks the same as print, and most ink
+    OCR leaves unread is print, so none of its text is dropped.
     """
     width, height = (text_layer.height, text_layer.width) if image.turn % 180 else (text_layer.width, text_layer.height)
     scale = width / image.width
@@ -383,17 +387,10 @@ def _ocr_page(
     layer = [(row, _turned_row(row, image.turn, text_layer)) for row in text_layer.rows]
     on_image = [row for _, row in layer]
 
-    def standing(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage, bool]]:
-        """Each picture big enough to be one, where it lies on the page, and whether a placeholder stands for it."""
+    def on_the_page(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage]]:
+        """Each picture big enough to be one, and where it lies on the page."""
         pictures = tuple(picture for picture in pictures if a_picture(*_sides(picture.box, scale)))
-        placed = [_scan_picture(picture, image, scale) for picture in pictures]
-        return [
-            (picture, on_page, stands_in(on_page, _rows_over(picture.box, boxes, on_image, scale)))
-            for picture, on_page in zip(pictures, placed)
-        ]
-
-    def placeheld(pictures: list[tuple[FoundPicture, PlacedImage, bool]]) -> list[Box]:
-        return [picture.box for picture, _, stands in pictures if stands]
+        return [(picture, _scan_picture(picture, image, scale)) for picture in pictures]
 
     def laid_out(boxes: tuple[TextBox, ...]) -> _LaidOut:
         """The page's rows and tables, set out from what the engine read, and the font size they take."""
@@ -459,23 +456,30 @@ def _ocr_page(
             rows += part_rows
         return _LaidOut(tuple(rows), tables, incomplete_tables, size)
 
-    scan_pictures = standing(found)
+    scan_pictures = on_the_page(found)
+    placed = [on_page for _, on_page in scan_pictures]
+    held = [
+        picture.box
+        for picture, on_page in scan_pictures
+        if stands_in(on_page, _sure_rows_over(picture.box, boxes, on_image, scale))
+    ]
     # Junk goes first, so that it never stands in for a text-layer row typed over the picture; and only
     # from a picture that a placeholder will stand for, not one found behind the text.
-    without_junk = _without_junk(boxes, placeheld(scan_pictures))
+    without_junk = _without_junk(boxes, held)
     laid = laid_out(without_junk)
     if find_ink and laid.rows:
         joined_rows = join_on_baselines(laid.rows)
         inked = [
-            (found_as, on_page, stands)
-            for found_as, on_page, stands in standing(_ink(image, boxes, laid.size, scale, placeheld(scan_pictures)))
+            (found_as, replace(on_page, signing_ink=True))
+            for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, held))
             if _signs_a_row(found_as, on_page, joined_rows)
         ]
-        scan_pictures += inked
-        in_coloured_ink = placeheld([picture for picture in inked if _coloured(picture[0])])
+        placed += [on_page for _, on_page in inked]
+        in_coloured_ink = [
+            found_as.box for found_as, on_page in inked if _coloured(found_as) and not under_print(on_page, joined_rows)
+        ]
         if len(_without_junk(without_junk, in_coloured_ink)) < len(without_junk):
             laid = laid_out(_without_junk(without_junk, in_coloured_ink))
-    placed = [on_page for _, on_page, _ in scan_pictures]
     pictures = tuple(_turned_image(picture, image.turn, text_layer) for picture in text_layer.images)
     pictures += tuple(placed)
     return PageRows(
@@ -489,7 +493,7 @@ def _ocr_page(
     )
 
 
-def _rows_over(area: Box, boxes: tuple[TextBox, ...], layer: list[Row], scale: float) -> int:
+def _sure_rows_over(area: Box, boxes: tuple[TextBox, ...], layer: list[Row], scale: float) -> int:
     """How many rows will lie over a picture found in this area of the image, for page layout to
     tell whether it is the page behind the text (see `layout.stands_in`): the printed lines of what
     the engine read surely there, and the text-layer rows. Junk is not yet dropped, so it is not

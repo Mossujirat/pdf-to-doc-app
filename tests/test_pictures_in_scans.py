@@ -319,6 +319,34 @@ def test_blue_ink_the_finder_missed_a_row_and_a_bit_above_its_row_is_a_signature
     assert ink_markdown(signed_rows_apart(0.63)) == [SIGNED_PAGE]
 
 
+def test_a_blue_signature_under_three_rows_of_print_is_a_signature_and_their_text_stays() -> None:
+    # Seen on a signing scan of the 110-page sample. Ink beside a row to sign on is pen strokes, not the
+    # page behind the text, so it stands in however many rows lie over it; and those rows are print, so
+    # none of their text goes as junk, though one is read unsurely. The scribble's ink lies from about a
+    # fifth to four fifths of its picture's height, so the middles of the three rows lie in it.
+    printed = [f"ข้อความพิมพ์ทับลายมือชื่อ {number}" for number in (1, 2, 3)]
+    rows = [Styled(text, x=140, y=SIGNED_AT + 41 + 22 * index) for index, text in enumerate(printed)]
+    lines: list[Line] = [*CLAUSES, Picture("signature", 160, 120, x=130, y=SIGNED_AT), *rows, Styled(SIGNATURE_LINE, y=420)]
+    read: list[Line | Unsure] = [*CLAUSES, lines[len(CLAUSES)], rows[0], Unsure(rows[1], 0.4), rows[2], lines[-1]]
+    source = pdf(Scan(lines, dpi=100, colour=True))
+
+    [page] = page_texts(convert(source, ocr=FakeEngine(read), pictures=NoPictures()).output.decode("utf-8"))
+
+    assert page.count("[ลายเซ็น]") == 1
+    assert all(text in page for text in printed)
+
+
+def test_a_region_found_round_a_whole_signing_scan_still_gets_no_placeholder() -> None:
+    # The page behind the text, as a layout model takes a whole scan for one image; the blue signature
+    # inside it is still found by its ink.
+    whole = Picture("photo", 595, 842, x=0, y=0)
+    source = pdf(Scan(SIGNING_PAGE, dpi=100, colour=True))
+
+    result = convert(source, ocr=FakeEngine(SIGNING_PAGE), pictures=FakePictures([whole]))
+
+    assert page_texts(result.output.decode("utf-8")) == [SIGNED_PAGE]
+
+
 def test_a_red_stamp_beside_a_row_to_sign_on_the_finder_missed_is_a_stamp() -> None:
     page: list[Line] = [*CLAUSES, "", SIGNATURE_LINE, Picture("stamp", 70, 70, x=330)]
 

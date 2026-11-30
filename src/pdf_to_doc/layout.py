@@ -247,6 +247,9 @@ class PlacedImage:
     # Found inside a scan's image, where OCR read its ink as junk, and its box hugs the ink, so that
     # it may lie further from a row to sign on (see `beside_a_row_to_sign_on`).
     in_scan: bool = False
+    # Found in a scan by its ink beside a row to sign on: pen strokes, not the page behind the text,
+    # however many rows of print lie over it (see `stands_in`).
+    signing_ink: bool = False
 
 
 @dataclass(frozen=True)
@@ -323,9 +326,16 @@ def _across(table: PlacedTable | PlacedIncompleteTable, row: Row) -> bool:
 
 def stands_in(image: PlacedImage, rows_over: int) -> bool:
     """Whether a placeholder stands for the image, with this many rows printed over it: always for a
-    stamp, wherever it is pressed, even over a whole signature block; for any other image, unless
-    enough rows are printed over it for it to be the page behind them."""
-    return image.stamp_like or rows_over < _BACKGROUND_ROWS
+    stamp, wherever it is pressed, even over a whole signature block, and for ink found beside a row
+    to sign on, as a signature lies under rows of print on a sample's signing scan; for any other
+    image, unless enough rows are printed over it for it to be the page behind them."""
+    return image.stamp_like or image.signing_ink or rows_over < _BACKGROUND_ROWS
+
+
+def under_print(image: PlacedImage, rows: tuple[Row, ...]) -> bool:
+    """Whether 3 rows or more are printed over the image (`_BACKGROUND_ROWS`): as many as make any other
+    image the page behind them. Counted as `stands_in` counts them here, on every row, sure or not."""
+    return _rows_over(image, rows) >= _BACKGROUND_ROWS
 
 
 def _rows_over(image: PlacedImage, rows: tuple[Row, ...]) -> int:
