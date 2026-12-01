@@ -319,6 +319,31 @@ def test_blue_ink_the_finder_missed_a_row_and_a_bit_above_its_row_is_a_signature
     assert ink_markdown(signed_rows_apart(0.63)) == [SIGNED_PAGE]
 
 
+def test_blue_ink_whose_row_shrinks_once_its_junk_goes_is_still_a_signature() -> None:
+    # Seen on the samples (ticket 04): junk read in the ink joined the label of its row, so the row
+    # reached under the ink. Once the junk goes, the label alone lies left of the ink, but the ink
+    # was found beside the row, and page layout keeps to that.
+    signed = Picture("signature", 140, 45, x=130, y=SIGN_ON_AT - 30)
+    junk = Boxed("ฟฦ๏", 140, SIGN_ON_AT - 1.1 * FONT_SIZE, SIGN_ON_AT + 0.4 * FONT_SIZE, confidence=0.4)
+
+    [page] = ink_markdown([*CLAUSES, signed, Styled("ลงชื่อ", y=SIGN_ON_AT), junk])
+
+    assert page == "".join(CLAUSES) + "\n\n[ลายเซ็น]\n\nลงชื่อ"
+
+
+def test_the_label_of_a_row_to_sign_on_read_unsurely_in_blue_ink_stays() -> None:
+    # Seen on the samples (ticket 04): a signature over the label, which the engine read unsurely, so
+    # that it went as junk with the row it made. It is print, not junk, and stays, marked uncertain.
+    signed = Picture("signature", 140, 45, x=60, y=SIGN_ON_AT - 30)
+    label = Styled("ลงชื่อ", y=SIGN_ON_AT)
+    source = pdf(Scan([*CLAUSES, signed, label], dpi=100, colour=True))
+
+    result = convert(source, ocr=FakeEngine([*CLAUSES, signed, Unsure(label, 0.4)]), pictures=NoPictures())
+
+    [page] = page_texts(result.output.decode("utf-8"))
+    assert page == "".join(CLAUSES) + "\n\n[ลายเซ็น]\n\n<mark>ลงชื่อ</mark>"
+
+
 def test_a_blue_signature_under_three_rows_of_print_is_a_signature_and_their_text_stays() -> None:
     # Seen on a signing scan of the 110-page sample. Ink beside a row to sign on is pen strokes, not the
     # page behind the text, so it stands in however many rows lie over it; and those rows are print, so

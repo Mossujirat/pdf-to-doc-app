@@ -248,7 +248,8 @@ class PlacedImage:
     # it may lie further from a row to sign on (see `beside_a_row_to_sign_on`).
     in_scan: bool = False
     # Found in a scan by its ink beside a row to sign on: pen strokes, not the page behind the text,
-    # however many rows of print lie over it (see `stands_in`).
+    # however many rows of print lie over it (see `stands_in`), and beside its row, as it was found
+    # (see `_placeholder`).
     signing_ink: bool = False
 
 
@@ -351,8 +352,9 @@ def _placeholder(image: PlacedImage, page: PageRows) -> Placeholder | None:
     With images kept, it carries the picture.
 
     A stamp when the image is a ring in colour. A signature when it is small and sits on a row to
-    sign on, or just above or below one. When it is unclear what an image shows, it is only an
-    image: the converter does not guess.
+    sign on, or just above or below one. Ink found beside a row to sign on was judged so on the rows
+    before junk in it went, which can shrink or drop that row, so it is not judged again. When it
+    is unclear what an image shows, it is only an image: the converter does not guess.
     """
     if not stands_in(image, _rows_over(image, page.rows)):
         return None
@@ -362,7 +364,7 @@ def _placeholder(image: PlacedImage, page: PageRows) -> Placeholder | None:
         image.x1 - image.x0 <= _SIGNATURE_MAX_WIDTH * page.width
         and image.bottom - image.top <= _SIGNATURE_MAX_HEIGHT * page.height
     )
-    if small and any(beside_a_row_to_sign_on(image, row) for row in page.rows):
+    if small and (image.signing_ink or any(beside_a_row_to_sign_on(image, row) for row in page.rows)):
         return Placeholder("signature", image.kept_image)
     return Placeholder("image", image.kept_image)
 

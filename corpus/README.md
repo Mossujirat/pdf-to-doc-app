@@ -106,6 +106,12 @@ It draws the PDFs with `pdf_builder.py`, using the fonts in `fonts/`.
   The comparison drops list markup, so a false list item scores no worse here; `test_corpus.py` compares this page whole.
 - A page can draw its text as shapes, with no text layer, as some PDF printers write it: `text-drawn-as-shapes`. It holds the same clauses as the second page of `wrong-unicode-map`, with a line marked over its first and last words. Both are OCR pages that are not scans, which the converter renders from the PDF and softens before reading; read crisp, they lose their fifth line.
 - A page can hold pictures, drawn from numbers: a photo, a signature in blue ink and a red stamp, the last two on a transparent ground. `placeholders` puts each on a signing page. `pictures-on-drawn-pages` holds a signing page drawn as shapes, its pictures kept as images, as a PDF printer writes it, and two pages initialled at the foot, whose initials are page furniture.
+- `signing-scans` holds a signing page scanned in colour with three rows to sign on, each with its signer's name in brackets below it. Its signatures are ones the layout model can miss:
+  - a small signature in black ink, a blank line above its row. The layout model misses it, so only its ink beside the row finds it.
+  - a blue signature with three rows of print over it, whose text stays.
+  - a row left blank, which gets no placeholder.
+
+  Its rows leave the place to sign blank rather than dotted, since PaddleOCR reads a line of dots as a dot or two. `test_corpus.py` checks that each placeholder stands at its row.
 - A page can be stored landscape and turned upright by a page rotation, as some scanners save pages: `rotated-text-pages`, and `rotated-scans`, whose typed notes sit where their position on the stored page would fall over the scan's lines.
 - A sideways page has its content printed on a landscape sheet set a quarter turn on the page, so a reader turns the page to read it: `sideways-scans` holds a price schedule turned each way.
 - An upside-down page has its content printed a half turn round, as when a sheet is fed into a scanner the wrong way round: `upside-down-scans` holds a ruled payment schedule and a page of clauses.

@@ -24,3 +24,11 @@
 **To decide at triage**
 - Whether a smaller or second layout model finds the logos and QR codes that plus-L misses, and at what cost per page and in memory. The sandbox is already at 3 GiB.
 - How to count the logos and QR codes missed on the samples. The user has to look at pages, since nothing finds them yet.
+
+## Comments
+
+**2026-12-01, from ticket 47's check on the samples** (`.scratch/signatures-missed-on-scans/issues/04`)
+
+- **A stamp labelled `[ลายเซ็น]`:** on the 110-page contract's signing scan, where the ink rule found 5 marks, the user saw a stamp among them. It got `[ลายเซ็น]`, not `[ตราประทับ]`, since only a ring in colour is taken for a stamp. Which of the 5 marks holds it, and whether it lies over a signature, was not recorded.
+- **What it costs:** no text is lost, and the page still says it was signed. The placeholder names the wrong kind.
+- **To decide at triage:** how to tell a stamp that is no clean ring, or one pressed over a signature, from the signature.

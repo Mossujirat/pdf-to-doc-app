@@ -18,6 +18,7 @@ from pdf_to_doc.columns import printed_lines, reading_parts
 from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, ruled_tables
 from pdf_to_doc.layout import (
     COLUMN_GAP,
+    SIGNATURE_LINE,
     CellLine,
     PageRows,
     PlacedImage,
@@ -228,8 +229,16 @@ def _box_area(box: Box) -> float:
 
 
 def _without_junk(boxes: tuple[TextBox, ...], pictures: list[Box]) -> tuple[TextBox, ...]:
-    """The boxes without what the engine read unsurely in the pictures: junk read in their ink."""
-    return tuple(box for box in boxes if box.confidence >= LOW_CONFIDENCE or not any(_centred_in(box, area) for area in pictures))
+    """The boxes without what the engine read unsurely in the pictures: junk read in their ink. The
+    label of a row to sign on is print, though a signature over it makes it read unsurely: it stays,
+    or its row would go with it (seen on a sample, ticket 04)."""
+    return tuple(
+        box
+        for box in boxes
+        if box.confidence >= LOW_CONFIDENCE
+        or SIGNATURE_LINE.search(box.text)
+        or not any(_centred_in(box, area) for area in pictures)
+    )
 
 
 class _LaidOut(NamedTuple):
@@ -467,8 +476,9 @@ def _ocr_page(
     # from a picture that a placeholder will stand for, not one found behind the text.
     without_junk = _without_junk(boxes, held)
     laid = laid_out(without_junk)
-    if find_ink and laid.rows:
-        joined_rows = join_on_baselines(laid.rows)
+    joined_rows = join_on_baselines(laid.rows) if find_ink else ()
+    # Ink is looked for only on a scan with a row to sign on: it takes about a quarter of a second a scan.
+    if any(SIGNATURE_LINE.search(row.text) for row in joined_rows):
         inked = [
             (found_as, replace(on_page, signing_ink=True))
             for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, held))

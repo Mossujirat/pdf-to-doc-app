@@ -592,6 +592,51 @@ DRAWN_SIGNING_LINES: list[Line] = [
 DRAWN_SIGNING_REFERENCE = "".join(CLAUSES) + f"\n\n[รูปภาพ]\n\n[ลายเซ็น]\n\n{SIGNED_LINE}\n\n[ตราประทับ]"
 
 
+def row_to_sign_on(signer: str, baseline: float) -> Styled:
+    """A row to sign on left blank between its label and its signer, 175 points apart, room for
+    a signature. A line of dots is left out: PaddleOCR reads one as a dot or two, which this corpus is
+    not here to measure."""
+    return Styled("ลงชื่อ" + " " * 45 + signer, y=baseline)
+
+
+# A signing page with three rows to sign on, each with its signer's name in brackets below it:
+# - a small signature in black ink, a blank line above its row: its ink ends about 20 points above
+#   the row, between one and one and a half rows' height. The layout model misses it, so only the
+#   black ink beside the row finds it; a larger one, which the model finds, would test less;
+# - a blue signature with three rows of print over it, its foot on its row;
+# - a row left blank.
+SIGNING_SCAN_OPENING = ["สัญญานี้ทำขึ้นเป็นสองฉบับ มีข้อความถูกต้องตรงกัน", "คู่สัญญาได้อ่านและเข้าใจข้อความโดยตลอดแล้ว"]
+PRINT_OVER_SIGNATURE = ["ผู้รับทุนรับรองว่าข้อมูลที่ให้ไว้", "ในสัญญานี้เป็นความจริงทุกประการ", "และพร้อมปฏิบัติตามสัญญาโดยเคร่งครัด"]
+BLACK_SIGNED_AT, BLUE_SIGNED_AT, LEFT_BLANK_AT = 290.0, 520.0, 640.0  # the rows' baselines
+SIGNING_SCAN = scanned(
+    [
+        *SIGNING_SCAN_OPENING,
+        Picture("black signature", 100, 32, x=130, y=BLACK_SIGNED_AT - 60),
+        row_to_sign_on("ผู้ให้ทุน", BLACK_SIGNED_AT),
+        "(นายสมชาย ใจดี)",
+        Picture("signature", 160, 120, x=130, y=BLUE_SIGNED_AT - 120),
+        *(Styled(text, x=140, y=BLUE_SIGNED_AT - 79 + LINE_HEIGHT * index) for index, text in enumerate(PRINT_OVER_SIGNATURE)),
+        row_to_sign_on("ผู้รับทุน", BLUE_SIGNED_AT),
+        "(นางสาวสมหญิง รักงาน)",
+        row_to_sign_on("พยาน", LEFT_BLANK_AT),
+        "(นายสมศักดิ์ มั่นคง)",
+    ],
+    seed=47,
+    colour=True,
+)
+SIGNING_SCAN_REFERENCE = "\n\n".join(
+    [
+        "".join(SIGNING_SCAN_OPENING),
+        "[ลายเซ็น]",
+        "ลงชื่อ ผู้ให้ทุน\n(นายสมชาย ใจดี)",
+        "[ลายเซ็น]",
+        "".join(PRINT_OVER_SIGNATURE),
+        "ลงชื่อ ผู้รับทุน\n(นางสาวสมหญิง รักงาน)",
+        "ลงชื่อ พยาน\n(นายสมศักดิ์ มั่นคง)",
+    ]
+)
+
+
 def initialled(foot: tuple[float, float]) -> SyntheticPage:
     """A page drawn as shapes with initials at its foot, which the hand moves a little from page to page."""
     x, y = foot
@@ -640,6 +685,8 @@ PLACEHOLDER_DOCUMENTS = (
         font_file=SARABUN,
         pages=(SyntheticPage(lines=scanned(DRAWN_SIGNING_LINES, seed=40, colour=True), reference=DRAWN_SIGNING_REFERENCE),),
     ),
+    # Signatures the layout model can miss (ticket 47), on a signing page scanned in colour.
+    SyntheticDocument(name="signing-scans", font_file=SARABUN, pages=(SyntheticPage(SIGNING_SCAN, SIGNING_SCAN_REFERENCE),)),
 )
 
 SIGNING_PAGE: list[Line] = [
