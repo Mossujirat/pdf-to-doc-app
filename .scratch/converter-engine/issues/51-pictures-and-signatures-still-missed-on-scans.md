@@ -32,3 +32,4 @@
 - **A stamp labelled `[ลายเซ็น]`:** on the 110-page contract's signing scan, where the ink rule found 5 marks, the user saw a stamp among them. It got `[ลายเซ็น]`, not `[ตราประทับ]`, since only a ring in colour is taken for a stamp. Which of the 5 marks holds it, and whether it lies over a signature, was not recorded.
 - **What it costs:** no text is lost, and the page still says it was signed. The placeholder names the wrong kind.
 - **To decide at triage:** how to tell a stamp that is no clean ring, or one pressed over a signature, from the signature.
+- **A blue rule under a blue signature** (from the second review of PR #35): black ink in a straight line half an inch long is taken for a rule and is no ink (`pictures._RULE`), but coloured ink is not. A blue underline or table rule that a blue signature crosses joins it into one mark, which can be long enough to go as a rule. None was seen on the samples.
