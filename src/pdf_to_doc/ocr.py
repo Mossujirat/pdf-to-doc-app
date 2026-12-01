@@ -212,16 +212,15 @@ def _coloured(found: FoundPicture) -> bool:
     return found.label == "coloured ink"
 
 
-def _signs_a_row(found: FoundPicture, picture: PlacedImage, joined_rows: tuple[Row, ...]) -> bool:
-    """Whether ink `found` lies beside a row to sign on, where it lies on the page, as page layout will
-    judge it on the same rows, once joined as it joins them (see `layout.beside_a_row_to_sign_on`).
+def _signs_a_row(found: FoundPicture, picture: PlacedImage, rows: tuple[Row, ...]) -> bool:
+    """Whether ink `found` lies beside one of the `rows` that is a row to sign on, where it lies on the
+    page, by page layout's own test (see `layout.beside_a_row_to_sign_on`). Page layout trusts that
+    judgement, so the rows are its rows, once joined as it joins them, and the rows in tables' cells.
     Black ink must also begin above the row's foot, so that a name printed in brackets on the row below
     is never taken. Coloured ink is no print, and a stamp pressed just under its row, as in ticket 03's
     test, is still one: a choice made in building ticket 47, where the samples' signatures all began
     above their rows."""
-    return any(
-        beside_a_row_to_sign_on(picture, row) and (_coloured(found) or picture.top < row.y1) for row in joined_rows
-    )
+    return any(beside_a_row_to_sign_on(picture, row) and (_coloured(found) or picture.top < row.y1) for row in rows)
 
 
 def _box_area(box: Box) -> float:
@@ -248,6 +247,9 @@ class _LaidOut(NamedTuple):
     tables: tuple[PlacedTable, ...]
     incomplete_tables: tuple[PlacedIncompleteTable, ...]
     size: float
+    # The printed lines in tables' cells, whole tables' and incomplete ones', as rows: not page layout's
+    # rows, but a signing block set in a table has its rows to sign on there.
+    in_tables: tuple[Row, ...] = ()
 
 
 def _read_upright(engine: OcrEngine, image: PageImage, boxes: tuple[TextBox, ...]) -> tuple[PageImage, tuple[TextBox, ...]]:
@@ -463,7 +465,8 @@ def _ocr_page(
             if len(parts) > 1 and part_rows:
                 part_rows[0] = replace(part_rows[0], starts_block=True)
             rows += part_rows
-        return _LaidOut(tuple(rows), tables, incomplete_tables, size)
+        in_tables = tuple(_row(line, scale, size) for line in [*cell_lines, *table_lines])
+        return _LaidOut(tuple(rows), tables, incomplete_tables, size, in_tables)
 
     scan_pictures = on_the_page(found)
     placed = [on_page for _, on_page in scan_pictures]
@@ -476,17 +479,18 @@ def _ocr_page(
     # from a picture that a placeholder will stand for, not one found behind the text.
     without_junk = _without_junk(boxes, held)
     laid = laid_out(without_junk)
-    joined_rows = join_on_baselines(laid.rows) if find_ink else ()
+    # Ink is judged beside the rows page layout joins, and the rows in tables' cells, each on its own.
+    signing_rows = (*join_on_baselines(laid.rows), *laid.in_tables) if find_ink else ()
     # Ink is looked for only on a scan with a row to sign on: it takes about a quarter of a second a scan.
-    if any(SIGNATURE_LINE.search(row.text) for row in joined_rows):
+    if any(SIGNATURE_LINE.search(row.text) for row in signing_rows):
         inked = [
             (found_as, replace(on_page, signing_ink=True))
             for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, held))
-            if _signs_a_row(found_as, on_page, joined_rows)
+            if _signs_a_row(found_as, on_page, signing_rows)
         ]
         placed += [on_page for _, on_page in inked]
         in_coloured_ink = [
-            found_as.box for found_as, on_page in inked if _coloured(found_as) and not under_print(on_page, joined_rows)
+            found_as.box for found_as, on_page in inked if _coloured(found_as) and not under_print(on_page, signing_rows)
         ]
         if len(_without_junk(without_junk, in_coloured_ink)) < len(without_junk):
             laid = laid_out(_without_junk(without_junk, in_coloured_ink))

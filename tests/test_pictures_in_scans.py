@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from fake_ocr import Boxed, FakeEngine, FakePictures, Sideways, UpsideDown, Unsure
+from fake_ocr import Boxed, FakeEngine, FakePictures, Sideways, Unsure, UpsideDown
 from generate import CLAUSES, SIGNATURE, SIGNATURE_LINE
 from markdown_reader import page_texts
 from pdf_builder import FONT_SIZE, TOP, Drawn, Grid, Picture, Scan, Styled, pdf
@@ -317,6 +317,31 @@ def test_blue_ink_the_finder_missed_a_row_and_a_bit_above_its_row_is_a_signature
     # Ink is looked for as far out as page layout counts a picture found in a scan beside a row to sign
     # on. The scribble's ink ends 0.57 rows above its picture's foot, so 1.2 rows above the row here.
     assert ink_markdown(signed_rows_apart(0.63)) == [SIGNED_PAGE]
+
+
+def test_a_blue_signature_over_long_rules_beside_its_row_is_a_signature() -> None:
+    # Joined with black rules it crosses, a signature would be one mark over 8 times as long as it is
+    # tall, and go as a rule does (code review of PR #35). Ticket 03 looked for coloured ink alone.
+    # The scribble's ink runs from 51 to 24 points above the row; the rules cross it at 46 and 34.
+    rules = Grid(rows=(("", ""),), widths=(200, 200), y=SIGN_ON_AT - 30, heights=((0, 12.0),))
+    signed = Picture("signature", 140, 45, x=130, y=SIGN_ON_AT - 60)
+
+    assert ink_markdown([*CLAUSES, "", signed, rules, Styled(SIGNATURE_LINE, y=SIGN_ON_AT)]) == [SIGNED_PAGE]
+
+
+def test_a_signature_over_a_row_to_sign_on_in_a_ruled_table_is_a_signature() -> None:
+    # Contracts often set their signature blocks in ruled tables (code review of PR #35). The rows to sign
+    # on are then in cells, which page layout's rows outside tables leave out. Here the scan's rules make
+    # a table of the right-hand column, and the signature lies in its cell, over the row to sign on.
+    gap = " " * 12
+    rows = (("ผู้ให้ทุน", "พยาน"), (f"\n\nลงชื่อ{gap}ผู้ให้ทุน", f"\n\nลงชื่อ{gap}พยาน"))
+    table = Grid(rows=rows, widths=(250, 210), y=SIGN_ON_AT - 80, heights=((1, 80.0),))
+    signed = Picture("signature", 140, 36, x=352, y=358)  # the cell runs from 322 across and 352 down
+
+    [page] = ink_markdown([*CLAUSES, "", signed, table])
+
+    assert "| ลงชื่อ" in page  # the row to sign on is in a table
+    assert page.count("[ลายเซ็น]") == 1
 
 
 def test_blue_ink_whose_row_shrinks_once_its_junk_goes_is_still_a_signature() -> None:

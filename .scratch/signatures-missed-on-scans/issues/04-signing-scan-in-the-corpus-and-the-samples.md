@@ -126,3 +126,21 @@
   - **`signing_ink`'s second meaning,** which its comment gives.
   - **"A blank line above its row":** the black signature's ink ends about 20 points above its row, against the corpus's line pitch of 22.
   - **No automatic guard that the harness's rows stay the same:** the check is a run recorded here, as in earlier tickets.
+
+**2026-12-01, after the review of PR #35 (built-in `/code-review` and `/scrutinize`)**
+
+- **Fixed, the user's choice:** a signature in a ruled signing table got no placeholder at all, where `main` gave `[รูปภาพ]`. There were two causes.
+  - **Rows in tables:** since ticket 02, ink was judged beside page layout's rows, which leave out tables' cells. `_LaidOut.in_tables` now holds the rows of the lines in cells, whole tables' and incomplete ones', and the ink search judges beside them too.
+  - **Rules:** black ink and coloured ink are joined into marks together, so a signature crossing a table's rules was joined with them into one mark too long to be anything but a rule, and went. Black ink in a straight line half an inch long or more (`pictures._RULE`, 36 points, a guess) is now no ink. This also covers what ticket 02 left for this ticket: a printed underline OCR did not read, joined to a black signature.
+- **Fast tests,** each red before its fix:
+  - a blue signature over long rules beside its row;
+  - a signature over a row to sign on in a ruled table's cell.
+- **Fixed too:** `Unsure`'s import is in order. The review said ruff would fail on it, but the repo runs no ruff.
+- **Left, with reasons:**
+  - **Coloured print just under a row to sign on can be taken:** the user's choice in ticket 02.
+  - **Junk that reads "ลงชื่อ" is kept:** it is unlikely, and it stays marked uncertain.
+  - **Large marks beside a row to sign on:** tickets 51 and 52.
+- **Measured again:**
+  - **The samples:** byte for byte the same as at df24821. Against `main` the figures are as above. The ink search still takes 1.1 s over the 110-page contract.
+  - **The harness:** every existing row is the same as on `main`.
+  - **pytest:** 855 passed, 1 skipped. mypy clean.

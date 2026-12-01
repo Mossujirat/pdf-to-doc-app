@@ -63,6 +63,11 @@ _INK_PIXELS = 300
 _LONG = 8.0
 _EDGE = 0.02
 _SOLID = 0.35
+# Black ink in a straight line across or down at least this many points is a rule: a table's, or an
+# underline OCR did not read. It is no ink, so a signature that crosses it stays a mark of its own and
+# is not joined into one too long to be anything but a rule (code review of PR #35). Half an inch is
+# far longer than any straight stroke of print at the samples' sizes. A guess, not measured.
+_RULE = 36.0
 # A highlight is no ink: a mark whose box is this share or more bright colour, a channel above
 # `_BRIGHT` and saturated above `_BRIGHT_SATURATION`, is the paper marked with a highlighter, and the
 # print under it passed for ink. On the samples this dropped what the user checked was right to drop.
@@ -126,6 +131,7 @@ def ink_marks(
     black = (brightest < _DARK) & ~coloured
     for x0, y0, x1, y1 in printed:
         black[max(0, int(y0 * shrink)) : max(0, math.ceil(y1 * shrink)), max(0, int(x0 * shrink)) : max(0, math.ceil(x1 * shrink))] = False
+    black &= ~_rules(black, _RULE * dpi * shrink / 72)
     ink = coloured | black
     bright = (brightest > _BRIGHT) & (brightest - darkest > _BRIGHT_SATURATION * brightest)
     joined = _grown(coloured, _COLOURED_REACH * dpi * shrink / 72) | _grown(black, black_join * shrink / 2)
@@ -154,6 +160,17 @@ def ink_marks(
         mostly_coloured = 2 * coloured[y : y + height, x : x + width][own].sum() > len(ys)
         marks.append(InkMark((x0 / shrink, y0 / shrink, x1 / shrink, y1 / shrink), bool(mostly_coloured)))
     return marks
+
+
+def _rules(ink: npt.NDArray[np.bool_], length: float) -> npt.NDArray[np.bool_]:
+    """The ink that lies in straight lines across or down at least `length` pixels long. A line may
+    drift a pixel either way along its length, as a rule does on a scan a little askew."""
+    pixels = max(1, round(length))
+    found = np.zeros_like(ink)
+    for along, across in (((1, pixels), (3, 1)), ((pixels, 1), (1, 3))):
+        thickened = cv2.dilate(ink.astype(np.uint8), np.ones(across, np.uint8))
+        found |= cv2.morphologyEx(thickened, cv2.MORPH_OPEN, np.ones(along, np.uint8)) > 0
+    return found & ink
 
 
 def _grown(ink: npt.NDArray[np.bool_], reach: float) -> npt.NDArray[np.bool_]:
