@@ -1,12 +1,13 @@
 """The committed synthetic corpus: reproducible, up to date, and free of broken text."""
 
+import itertools
 from pathlib import Path
 from typing import get_args
 
 import pytest
 from docx_reader import page_texts
 from fake_ocr import BlankEngine
-from generate import DEGRADED, NOTE_ABOVE, NOTE_BELOW, SYNTHETIC, generate, generate_degraded
+from generate import DEGRADED, NOTE_ABOVE, NOTE_BELOW, PRINT_OVER_SIGNATURE, SYNTHETIC, generate, generate_degraded
 from markdown_reader import page_texts as markdown_page_texts
 
 from pdf_to_doc import convert
@@ -149,6 +150,43 @@ def test_no_scan_in_the_corpus_gets_a_placeholder_its_reference_does_not_have(co
             expected = placeholders(reference.read_text(encoding="utf-8-sig")) if reference.exists() else []
             if summary.kind == "ocr":
                 assert placeholders(page) == expected, f"{source.name} page {summary.number}"
+
+
+SIGNERS = ("ผู้ให้ทุน", "ผู้รับทุน", "พยาน")
+
+
+def signing_order(page: str) -> list[str]:
+    """The placeholders of a page in Markdown and its rows to sign on, each named by its signer, in order.
+    A row to sign on ends with its signer: OCR can lose a mark of the word before it."""
+    order = []
+    for line in page.splitlines():
+        text = line.replace("<mark>", "").replace("</mark>", "").strip()
+        if text in PLACEHOLDERS:
+            order.append(text)
+        elif text.endswith(SIGNERS):
+            order.append(next(signer for signer in SIGNERS if text.endswith(signer)))
+    return order
+
+
+@pytest.mark.ocr
+def test_signatures_on_a_signing_scan_stand_at_their_rows_and_the_blank_row_keeps_its_name() -> None:
+    # Ticket 47: a black signature a blank line above its row, a blue one under three rows of print,
+    # and a row left blank with the witness's name in brackets on the row below it.
+    markdown = convert((SYNTHETIC / "signing-scans.pdf").read_bytes()).output.decode("utf-8")
+
+    [page] = markdown_page_texts(markdown)
+    reference = (SYNTHETIC / "signing-scans" / reference_file_name(1)).read_text(encoding="utf-8-sig")
+    assert signing_order(reference) == ["[ลายเซ็น]", "ผู้ให้ทุน", "[ลายเซ็น]", "ผู้รับทุน", "พยาน"]
+    assert signing_order(page) == signing_order(reference)
+    # The print over the blue signature stays, read as well as the rest of the page: without it, a third
+    # or more of what lies between the signature and its row would be off.
+    after_the_blue_signature = page.split("[ลายเซ็น]")[2].splitlines()
+    over_the_blue_signature = " ".join(itertools.takewhile(lambda line: not line.endswith("ผู้รับทุน"), after_the_blue_signature))
+    assert score_page(over_the_blue_signature, "".join(PRINT_OVER_SIGNATURE)).cer < 0.1
+    # The witness's name is kept whole, though OCR may lose a tone mark of it, as it did in a trial.
+    after_the_blank_row = page.split("พยาน")[-1]
+    assert score_page(after_the_blank_row, "(นายสมศักดิ์ มั่นคง)").cer < 0.2
+    assert score_page(page, reference).cer < OCR_PAGE_MAX_CER
 
 
 def list_item_flags(page: str) -> list[bool]:

@@ -7,7 +7,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from statistics import median
-from typing import Literal, Protocol
+from typing import Literal, NamedTuple, Protocol
 
 import cv2
 import numpy as np
@@ -26,13 +26,15 @@ from pdf_to_doc.layout import (
     PlacedTable,
     RawCell,
     Row,
-    next_to,
+    beside_a_row_to_sign_on,
+    join_on_baselines,
     stands_in,
+    under_print,
     with_bullet,
     with_marker_spaced,
 )
 from pdf_to_doc.markers import lost_marker
-from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, coloured_ink, ring_in_colour
+from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, ink_marks, ring_in_colour
 from pdf_to_doc.thai import UPPER_MARK
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
 from pdf_to_doc.words import unknown_words, word_starts
@@ -107,10 +109,17 @@ _TICK_READINGS = frozenset("VvXx×√✓✔/口ロ□")
 # The engine's box is cut around a check box it took in at a word's start no more than this many
 # characters from where the check box lies: the box itself stands where a character or two would.
 _CUT_REACH = 3
-# A mark of coloured ink lies in a picture already found when this share of its box or more does:
+# A mark of ink lies in a picture already found when this share of its box or more does:
 # half, as a lost line's boxes are counted (see `paddle._INSIDE_A_LOST_LINE`). Not measured: on the
 # samples, no mark lay in a picture a placeholder stood for (ticket 03).
 _IN_A_PICTURE = 0.5
+# Black ink within this share of the font size of a box the engine read surely is the print it read: a
+# box's edge cuts close to its strokes. Tried on the samples, as `pictures._DARK` was.
+_PRINT_PADDING = 0.3
+# Strokes of black ink up to this share of the font size apart are one mark: the boxes of print cut a
+# black signature that runs over its row into pieces, half a font size apart on the synthetic signing
+# page. Not measured on the samples.
+_BLACK_JOIN = 1.0
 
 
 @dataclass(frozen=True)
@@ -179,31 +188,68 @@ def read_page(engine: OcrEngine, image: PageImage, text_layer: PageRows, finder:
         boxes = engine.read(image, LANGUAGES)
     image, boxes = _read_upright(engine, image, boxes)
     found = finder.find(image) if finder else ()
-    ink = _ink_beside_rows_to_sign_on(image, boxes) if finder else ()
-    return _ocr_page(boxes, image, text_layer, found, ink)
+    return _ocr_page(boxes, image, text_layer, found, find_ink=finder is not None)
 
 
-def _ink_beside_rows_to_sign_on(image: PageImage, boxes: tuple[TextBox, ...]) -> tuple[FoundPicture, ...]:
-    """The marks of coloured ink beside a row to sign on, as near as page layout counts a signature
-    beside one (see `layout.next_to`): signatures in blue pen, as most are, which the finder may
-    miss. Coloured print elsewhere on the page is not looked at."""
-    texts = [box for box in boxes if box.text.strip()]
-    if not texts:
-        return ()
-    size = median(map(_height, texts)) / _BOX_HEIGHT_PER_FONT_SIZE
-    # Each printed line as a row in the image's pixels, as `_row` sets it out in points; at a scale of
-    # one point a pixel, so that page layout's own tests can judge it.
-    rows = [_row(line, 1.0, size) for line in printed_lines(tuple(texts))]
-    rows = [row for row in rows if SIGNATURE_LINE.search(row.text)]
+def _ink(image: PageImage, boxes: tuple[TextBox, ...], size: float, scale: float, held: list[Box]) -> tuple[FoundPicture, ...]:
+    """The marks of ink on the image outside what the engine read surely (see `pictures.ink_marks`),
+    the page's font size `size` points and its image's pixels `scale` points apart, as pictures found
+    in coloured or black ink. Ink in a picture `held`, which a placeholder stands for, adds nothing."""
+    pad = _PRINT_PADDING * size / scale
+    printed = [
+        (box.box[0] - pad, box.box[1] - pad, box.box[2] + pad, box.box[3] + pad)
+        for box in boxes
+        if box.text.strip() and box.confidence >= LOW_CONFIDENCE
+    ]
     return tuple(
-        FoundPicture(mark, "ink")
-        for mark in coloured_ink(_pixels(image), image.dpi)
-        if any(next_to(PlacedImage(*mark), row) for row in rows)
+        FoundPicture(mark.box, "coloured ink" if mark.coloured else "black ink")
+        for mark in ink_marks(_pixels(image), image.dpi, printed, _BLACK_JOIN * size / scale)
+        if not any(_overlap(mark.box, box) >= _IN_A_PICTURE * _box_area(mark.box) for box in held)
     )
+
+
+def _coloured(found: FoundPicture) -> bool:
+    return found.label == "coloured ink"
+
+
+def _signs_a_row(found: FoundPicture, picture: PlacedImage, rows: tuple[Row, ...]) -> bool:
+    """Whether ink `found` lies beside one of the `rows` that is a row to sign on, where it lies on the
+    page, by page layout's own test (see `layout.beside_a_row_to_sign_on`). Page layout trusts that
+    judgement, so the rows are its rows, once joined as it joins them, and the rows in tables' cells.
+    Black ink must also begin above the row's foot, so that a name printed in brackets on the row below
+    is never taken. Coloured ink is no print, and a stamp pressed just under its row, as in ticket 03's
+    test, is still one: a choice made in building ticket 47, where the samples' signatures all began
+    above their rows."""
+    return any(beside_a_row_to_sign_on(picture, row) and (_coloured(found) or picture.top < row.y1) for row in rows)
 
 
 def _box_area(box: Box) -> float:
     return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _without_junk(boxes: tuple[TextBox, ...], pictures: list[Box]) -> tuple[TextBox, ...]:
+    """The boxes without what the engine read unsurely in the pictures: junk read in their ink. The
+    label of a row to sign on is print, though a signature over it makes it read unsurely: it stays,
+    or its row would go with it (seen on a sample, ticket 04)."""
+    return tuple(
+        box
+        for box in boxes
+        if box.confidence >= LOW_CONFIDENCE
+        or SIGNATURE_LINE.search(box.text)
+        or not any(_centred_in(box, area) for area in pictures)
+    )
+
+
+class _LaidOut(NamedTuple):
+    """An OCR page's rows and tables, and the font size of its rows, in points."""
+
+    rows: tuple[Row, ...]
+    tables: tuple[PlacedTable, ...]
+    incomplete_tables: tuple[PlacedIncompleteTable, ...]
+    size: float
+    # The printed lines in tables' cells, whole tables' and incomplete ones', as rows: not page layout's
+    # rows, but a signing block set in a table has its rows to sign on there.
+    in_tables: tuple[Row, ...] = ()
 
 
 def _read_upright(engine: OcrEngine, image: PageImage, boxes: tuple[TextBox, ...]) -> tuple[PageImage, tuple[TextBox, ...]]:
@@ -304,7 +350,7 @@ def _ocr_page(
     image: PageImage,
     text_layer: PageRows,
     found: tuple[FoundPicture, ...] = (),
-    ink: tuple[FoundPicture, ...] = (),
+    find_ink: bool = False,
 ) -> PageRows:
     """The page's rows, in PDF points: the text layer's rows, and what the engine read elsewhere.
 
@@ -336,10 +382,15 @@ def _ocr_page(
 
     The pictures `found` in a scan's image are pictures on the page (see `_scan_picture`). What the
     engine read in one unsurely is junk read in its ink, and is dropped; what it read surely there,
-    such as a signer's name printed under a signature, stays. The marks of coloured `ink` found
-    beside a row to sign on are pictures too, unless they lie in a picture found that a placeholder
-    stands for: not in one found behind the text, as a layout model took a sample's whole signature
-    block, rows of print and all, for one image.
+    such as a signer's name printed under a signature, stays. With `find_ink`, marks of ink beside a
+    row to sign on are pictures too (see `_ink`), judged beside the very rows page layout gets, unless
+    they lie in a picture found that a placeholder stands for: not in one found behind the text, as a
+    layout model took a sample's whole signature block, rows of print and all, for one image. Such ink
+    is pen strokes, and a placeholder stands for it however many rows lie over it (see
+    `layout.stands_in`). Junk read in coloured ink is dropped as in a picture found, and the rows are
+    set out again without it; but not where enough rows lie over the ink for a picture to be the page
+    behind them: those rows are print, sure or not. Black ink looks the same as print, and most ink
+    OCR leaves unread is print, so none of its text is dropped.
     """
     width, height = (text_layer.height, text_layer.width) if image.turn % 180 else (text_layer.width, text_layer.height)
     scale = width / image.width
@@ -347,102 +398,116 @@ def _ocr_page(
     layer = [(row, _turned_row(row, image.turn, text_layer)) for row in text_layer.rows]
     on_image = [row for _, row in layer]
 
-    def standing(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage, bool]]:
-        """Each picture big enough to be one, where it lies on the page, and whether a placeholder stands for it."""
+    def on_the_page(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage]]:
+        """Each picture big enough to be one, and where it lies on the page."""
         pictures = tuple(picture for picture in pictures if a_picture(*_sides(picture.box, scale)))
-        placed = [_scan_picture(picture, image, scale) for picture in pictures]
-        return [
-            (picture, on_page, stands_in(on_page, _rows_over(picture.box, boxes, on_image, scale)))
-            for picture, on_page in zip(pictures, placed)
+        return [(picture, _scan_picture(picture, image, scale)) for picture in pictures]
+
+    def laid_out(boxes: tuple[TextBox, ...]) -> _LaidOut:
+        """The page's rows and tables, set out from what the engine read, and the font size they take."""
+        kept = [(row, on_image) for row, on_image in layer if not _reads_better(boxes, on_image, scale)]
+        read = tuple(box for box in boxes if not any(_overlaps(box, on_image, scale) for _, on_image in kept))
+        texts = [box for box in read if box.text.strip()]
+        unit = median(map(_height, texts)) if texts else 0.0
+        texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
+        rules = ruled_tables(_pixels(image), unit) if texts else Rules()
+        layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
+        in_cells, outside = _in_cells([*texts, *layer_rows], rules.grids)
+        # A cell's boxes are looked at apart from the rest, so no copy is taken across a rule.
+        in_cells = {cell: _without_stray_marks(boxes_in_cell, unit) for cell, boxes_in_cell in in_cells.items()}
+        outside = tuple(_without_stray_marks(outside, unit))
+        reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
+        whole: list[Grid] = []
+        incomplete: list[list[TextBox]] = []
+        # Rules round no text, such as the printed dots of a watermark, make no table.
+        for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
+            stray = [box for box in outside if _centred_in(box, grid.box)]
+            if stray or any(_through_a_rule(box, cell, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
+                outside = _without(outside, stray)
+                incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
+            else:
+                whole.append(grid)
+        grids = tuple(whole)
+        for part_rules in rules.parts:
+            taken, outside = _part_ruled(part_rules, outside, unit, reach)
+            incomplete.append(taken)
+        pixels = _pixels(image)
+
+        def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
+            return [_line_with_marker_found(line, pixels, unit / _BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
+
+        lines_by_table = [with_markers(printed_lines(tuple(boxes))) for boxes in incomplete if boxes]
+        read = tuple(box for box in outside if not isinstance(box, _LayerRow))
+        parts = _reading_parts(read, tuple(box for box in outside if isinstance(box, _LayerRow)))
+        lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
+        lines = [line for part_lines in lines_by_part for line in part_lines]
+        lines_in_cells = {cell: printed_lines(tuple(boxes_in_cell)) for cell, boxes_in_cell in in_cells.items()}
+        # The font size is told by the engine's boxes; a text-layer row's height is its own font's.
+        cell_lines = [
+            line
+            for printed in lines_in_cells.values()
+            for line in printed
+            if not all(isinstance(box, _LayerRow) for box in line)
         ]
+        table_lines = [line for table in lines_by_table for line in table if not all(isinstance(box, _LayerRow) for box in line)]
+        line_heights = [_line_height(line) for line in [*lines, *cell_lines, *table_lines]]
+        size = median(line_heights) * scale / _BOX_HEIGHT_PER_FONT_SIZE if line_heights else 0.0
+        tables = tuple(_table(grid, lines_in_cells, scale, size) for grid in grids)
+        incomplete_tables = tuple(_incomplete_table(table, scale, size) for table in lines_by_table)
+        rows: list[Row] = []
+        for part, part_lines in zip(parts, lines_by_part):
+            part_rows = [
+                _placed(box.row, width / text_layer.width, height / text_layer.height)
+                for box in part
+                if isinstance(box, _LayerRow)
+            ]
+            part_rows = sorted(part_rows + [_row(line, scale, size) for line in part_lines], key=lambda row: row.y0)
+            if len(parts) > 1 and part_rows:
+                part_rows[0] = replace(part_rows[0], starts_block=True)
+            rows += part_rows
+        in_tables = tuple(_row(line, scale, size) for line in [*cell_lines, *table_lines])
+        return _LaidOut(tuple(rows), tables, incomplete_tables, size, in_tables)
 
-    def placeheld(pictures: list[tuple[FoundPicture, PlacedImage, bool]]) -> list[Box]:
-        return [picture.box for picture, _, stands in pictures if stands]
-
-    scan_pictures = standing(found)
-    held = placeheld(scan_pictures)
-    scan_pictures += standing(
-        tuple(mark for mark in ink if not any(_overlap(mark.box, box) >= _IN_A_PICTURE * _box_area(mark.box) for box in held))
-    )
-    placed = [on_page for _, on_page, _ in scan_pictures]
+    scan_pictures = on_the_page(found)
+    placed = [on_page for _, on_page in scan_pictures]
+    held = [
+        picture.box
+        for picture, on_page in scan_pictures
+        if stands_in(on_page, _sure_rows_over(picture.box, boxes, on_image, scale))
+    ]
     # Junk goes first, so that it never stands in for a text-layer row typed over the picture; and only
     # from a picture that a placeholder will stand for, not one found behind the text.
-    held = placeheld(scan_pictures)
-    boxes = tuple(box for box in boxes if box.confidence >= LOW_CONFIDENCE or not any(_centred_in(box, area) for area in held))
-    kept = [(row, on_image) for row, on_image in layer if not _reads_better(boxes, on_image, scale)]
-    read = tuple(box for box in boxes if not any(_overlaps(box, on_image, scale) for _, on_image in kept))
-    texts = [box for box in read if box.text.strip()]
-    unit = median(map(_height, texts)) if texts else 0.0
-    texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
-    rules = ruled_tables(_pixels(image), unit) if texts else Rules()
-    layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
-    in_cells, outside = _in_cells([*texts, *layer_rows], rules.grids)
-    # A cell's boxes are looked at apart from the rest, so no copy is taken across a rule.
-    in_cells = {cell: _without_stray_marks(boxes_in_cell, unit) for cell, boxes_in_cell in in_cells.items()}
-    outside = tuple(_without_stray_marks(outside, unit))
-    reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
-    whole: list[Grid] = []
-    incomplete: list[list[TextBox]] = []
-    # Rules round no text, such as the printed dots of a watermark, make no table.
-    for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
-        stray = [box for box in outside if _centred_in(box, grid.box)]
-        if stray or any(_through_a_rule(box, cell, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
-            outside = _without(outside, stray)
-            incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
-        else:
-            whole.append(grid)
-    grids = tuple(whole)
-    for part_rules in rules.parts:
-        taken, outside = _part_ruled(part_rules, outside, unit, reach)
-        incomplete.append(taken)
-    pixels = _pixels(image)
-
-    def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
-        return [_line_with_marker_found(line, pixels, unit / _BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
-
-    lines_by_table = [with_markers(printed_lines(tuple(boxes))) for boxes in incomplete if boxes]
-    read = tuple(box for box in outside if not isinstance(box, _LayerRow))
-    parts = _reading_parts(read, tuple(box for box in outside if isinstance(box, _LayerRow)))
-    lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
-    lines = [line for part_lines in lines_by_part for line in part_lines]
-    lines_in_cells = {cell: printed_lines(tuple(boxes_in_cell)) for cell, boxes_in_cell in in_cells.items()}
-    # The font size is told by the engine's boxes; a text-layer row's height is its own font's.
-    cell_lines = [
-        line
-        for printed in lines_in_cells.values()
-        for line in printed
-        if not all(isinstance(box, _LayerRow) for box in line)
-    ]
-    table_lines = [line for table in lines_by_table for line in table if not all(isinstance(box, _LayerRow) for box in line)]
-    line_heights = [_line_height(line) for line in [*lines, *cell_lines, *table_lines]]
-    size = median(line_heights) * scale / _BOX_HEIGHT_PER_FONT_SIZE if line_heights else 0.0
-    tables = tuple(_table(grid, lines_in_cells, scale, size) for grid in grids)
-    incomplete_tables = tuple(_incomplete_table(table, scale, size) for table in lines_by_table)
-    rows: list[Row] = []
-    for part, part_lines in zip(parts, lines_by_part):
-        part_rows = [
-            _placed(box.row, width / text_layer.width, height / text_layer.height)
-            for box in part
-            if isinstance(box, _LayerRow)
+    without_junk = _without_junk(boxes, held)
+    laid = laid_out(without_junk)
+    # Ink is judged beside the rows page layout joins, and the rows in tables' cells, each on its own.
+    signing_rows = (*join_on_baselines(laid.rows), *laid.in_tables) if find_ink else ()
+    # Ink is looked for only on a scan with a row to sign on: it takes about a quarter of a second a scan.
+    if any(SIGNATURE_LINE.search(row.text) for row in signing_rows):
+        inked = [
+            (found_as, replace(on_page, signing_ink=True))
+            for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, held))
+            if _signs_a_row(found_as, on_page, signing_rows)
         ]
-        part_rows = sorted(part_rows + [_row(line, scale, size) for line in part_lines], key=lambda row: row.y0)
-        if len(parts) > 1 and part_rows:
-            part_rows[0] = replace(part_rows[0], starts_block=True)
-        rows += part_rows
+        placed += [on_page for _, on_page in inked]
+        in_coloured_ink = [
+            found_as.box for found_as, on_page in inked if _coloured(found_as) and not under_print(on_page, signing_rows)
+        ]
+        if len(_without_junk(without_junk, in_coloured_ink)) < len(without_junk):
+            laid = laid_out(_without_junk(without_junk, in_coloured_ink))
     pictures = tuple(_turned_image(picture, image.turn, text_layer) for picture in text_layer.images)
     pictures += tuple(placed)
     return PageRows(
-        rows=tuple(rows),
+        rows=laid.rows,
         width=width,
         height=height,
-        tables=tables,
-        incomplete_tables=incomplete_tables,
+        tables=laid.tables,
+        incomplete_tables=laid.incomplete_tables,
         images=pictures,
         kind="ocr",
     )
 
 
-def _rows_over(area: Box, boxes: tuple[TextBox, ...], layer: list[Row], scale: float) -> int:
+def _sure_rows_over(area: Box, boxes: tuple[TextBox, ...], layer: list[Row], scale: float) -> int:
     """How many rows will lie over a picture found in this area of the image, for page layout to
     tell whether it is the page behind the text (see `layout.stands_in`): the printed lines of what
     the engine read surely there, and the text-layer rows. Junk is not yet dropped, so it is not

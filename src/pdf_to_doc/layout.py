@@ -132,6 +132,13 @@ SIGNATURE_LINE = re.compile(r"ลงชื่?อ|ลายมือชื่?�
 # contracts the largest was 199 pt wide and 118 pt tall.
 _SIGNATURE_MAX_WIDTH = 0.4
 _SIGNATURE_MAX_HEIGHT = 0.2
+# A signature lies beside its row to sign on within this many rows' height of it, down the page. A
+# picture drawn in a PDF has a margin of its own, so one row will do; a box found in a scan, by the
+# layout model or round coloured ink, hugs the ink, so lies further out. On ticket 02's synthetic scan,
+# a signature a blank line above its row lay 16.4 points from it, against a row of 14.7; on ticket
+# 47's samples, one blue signature lay just over one row from its row.
+_SIGNING_REACH = 1.0
+_SIGNING_REACH_IN_SCAN = 1.5
 # Images at one edge of two pages are the same furniture when each side differs by
 # less than this share, and their centres by less than this many points each way.
 # Initials signed at the foot of every page of a sample contract moved up to 21 pt.
@@ -237,7 +244,13 @@ class PlacedImage:
     bottom: float
     stamp_like: bool = False  # a ring in colour, as a stamp leaves
     kept_image: KeptImage | None = None  # the picture itself, with images kept
-    in_scan: bool = False  # found inside a scan's image, where OCR read its ink as junk
+    # Found inside a scan's image, where OCR read its ink as junk, and its box hugs the ink, so that
+    # it may lie further from a row to sign on (see `beside_a_row_to_sign_on`).
+    in_scan: bool = False
+    # Found in a scan by its ink beside a row to sign on: pen strokes, not the page behind the text,
+    # however many rows of print lie over it (see `stands_in`), and beside its row, as it was found
+    # (see `_placeholder`).
+    signing_ink: bool = False
 
 
 @dataclass(frozen=True)
@@ -255,7 +268,7 @@ class PageRows:
 def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
     """The blocks of each page: page furniture removed, rows grouped into headings,
     list items and paragraphs. Headings come from text pages only."""
-    pages = remove_page_furniture([replace(page, rows=_join_on_baselines(page.rows)) for page in pages])
+    pages = remove_page_furniture([replace(page, rows=join_on_baselines(page.rows)) for page in pages])
     line_gap = _usual_line_gap(pages)
     groups_by_page = [_group_rows(page, line_gap) for page in pages]
     text_pages = [(groups, page) for groups, page in zip(groups_by_page, pages) if page.kind == "text"]
@@ -314,9 +327,16 @@ def _across(table: PlacedTable | PlacedIncompleteTable, row: Row) -> bool:
 
 def stands_in(image: PlacedImage, rows_over: int) -> bool:
     """Whether a placeholder stands for the image, with this many rows printed over it: always for a
-    stamp, wherever it is pressed, even over a whole signature block; for any other image, unless
-    enough rows are printed over it for it to be the page behind them."""
-    return image.stamp_like or rows_over < _BACKGROUND_ROWS
+    stamp, wherever it is pressed, even over a whole signature block, and for ink found beside a row
+    to sign on, as a signature lies under rows of print on a sample's signing scan; for any other
+    image, unless enough rows are printed over it for it to be the page behind them."""
+    return image.stamp_like or image.signing_ink or rows_over < _BACKGROUND_ROWS
+
+
+def under_print(image: PlacedImage, rows: tuple[Row, ...]) -> bool:
+    """Whether 3 rows or more are printed over the image (`_BACKGROUND_ROWS`): as many as make any other
+    image the page behind them. Counted as `stands_in` counts them here, on every row, sure or not."""
+    return _rows_over(image, rows) >= _BACKGROUND_ROWS
 
 
 def _rows_over(image: PlacedImage, rows: tuple[Row, ...]) -> int:
@@ -332,8 +352,9 @@ def _placeholder(image: PlacedImage, page: PageRows) -> Placeholder | None:
     With images kept, it carries the picture.
 
     A stamp when the image is a ring in colour. A signature when it is small and sits on a row to
-    sign on, or just above or below one. When it is unclear what an image shows, it is only an
-    image: the converter does not guess.
+    sign on, or just above or below one. Ink found beside a row to sign on was judged so on the rows
+    before junk in it went, which can shrink or drop that row, so it is not judged again. When it
+    is unclear what an image shows, it is only an image: the converter does not guess.
     """
     if not stands_in(image, _rows_over(image, page.rows)):
         return None
@@ -343,15 +364,24 @@ def _placeholder(image: PlacedImage, page: PageRows) -> Placeholder | None:
         image.x1 - image.x0 <= _SIGNATURE_MAX_WIDTH * page.width
         and image.bottom - image.top <= _SIGNATURE_MAX_HEIGHT * page.height
     )
-    if small and any(SIGNATURE_LINE.search(row.text) and next_to(image, row) for row in page.rows):
+    if small and (image.signing_ink or any(beside_a_row_to_sign_on(image, row) for row in page.rows)):
         return Placeholder("signature", image.kept_image)
     return Placeholder("image", image.kept_image)
 
 
-def next_to(image: PlacedImage, row: Row) -> bool:
-    """Whether the image and the row overlap across the page, and lie less than a row's height apart down it."""
+def beside_a_row_to_sign_on(image: PlacedImage, row: Row) -> bool:
+    """Whether the row is one to sign on and the image lies beside it: within a row's height of it,
+    or within one and a half for a picture found in a scan (see `_SIGNING_REACH_IN_SCAN`)."""
+    reach = _SIGNING_REACH_IN_SCAN if image.in_scan else _SIGNING_REACH
+    return bool(SIGNATURE_LINE.search(row.text)) and next_to(image, row, reach)
+
+
+def next_to(image: PlacedImage, row: Row, reach: float = 1.0) -> bool:
+    """Whether the image and the row overlap across the page, and lie no more than `reach` times
+    the row's height apart down it."""
     across = image.x0 < row.x1 and row.x0 < image.x1
-    down = row.y0 - image.bottom <= row.size and image.top - row.y1 <= row.size
+    gap = reach * row.size
+    down = row.y0 - image.bottom <= gap and image.top - row.y1 <= gap
     return across and down
 
 
@@ -462,7 +492,7 @@ def _heading_levels(groups: list[list[Row]], body_size: float) -> dict[float, in
     return levels
 
 
-def _join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
+def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
     """Rejoin pieces of one printed line.
 
     PyMuPDF splits a printed line at wide gaps, such as tab stops, into separate
