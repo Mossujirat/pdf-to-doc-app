@@ -39,6 +39,8 @@ def uncertain_spans(
       - words and numbers shaped like a misread, such as letters among a number's digits
       - `misread_abbreviations`, found over the whole document
     """
+    if all(piece.confidence is None for piece in pieces):
+        return ()  # judging the words takes time, and tables from the text layer can hold many
     doubtful = unknown_word_spans(text) + out_of_place_spans(text) + misread_spans(text)
     doubtful += tuple(m.span() for m in ABBREVIATION.finditer(text) if m.group() in misread_abbreviations)
     spans: list[Span] = []

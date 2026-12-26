@@ -32,7 +32,8 @@ _MOST_PIECES = 3
 _OUT_OF_PLACE = 5.5
 # Titles before a person's name, which is not judged by the words around it: "สมใจ" is a name, not
 # "สนใจ" misread. How long the name and the surname may each be, where OCR lost the space after them.
-_TITLES = frozenset({"นาย", "นาง", "นางสาว", "คุณ", "ดร."})
+# "อาจารย์" is left out: it is also a common noun, and the words after it would go unjudged.
+_TITLES = frozenset({"นาย", "นาง", "นางสาว", "น.ส.", "คุณ", "ด.ช.", "ด.ญ.", "ดร.", "ผศ.", "รศ.", "ม.ล."})
 _LONGEST_NAME = 20
 # Mai yamok (repeat the word) and paiyannoi (abbreviation) are tokens of their
 # own when they follow a word, and no word list has them.

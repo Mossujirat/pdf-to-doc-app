@@ -110,3 +110,14 @@ Of the 176 new marks read during the grilling, 2 are no longer made. The 16 othe
 | `corpus/degraded`, the Thai page at its three lighter levels | 10 of 19 | 6 of 19 |
 
 CER is the same on every page, as the text is only marked. The stretches marked on the OCR pages of `corpus/synthetic` went from 56 to 89. The two heaviest levels of both damaged documents come out empty on `main` too. OCR reads them, and one converted alone is whole: the page-furniture rules seem to drop pages that repeat others. That is work of its own.
+
+**2026-12-26, after the review of PR #38**
+
+**Fixed, with ticket 40's rules:**
+- **Text-layer table cells are no longer judged.** Their marks were always thrown away, but the new signal made it slow: 1,000 cells went from 0.32 to 3.6 seconds.
+- **Very long runs of digits or letters** no longer make the new rules search again from each character.
+- **Names after น.ส., ด.ช., ด.ญ., ผศ., รศ. and ม.ล.** are left out as well. Not after อาจารย์, a common noun too: misreads in the words after it would go unmarked.
+- **Thai letters joined to a Latin word by a hyphen** are marked in front of it too, as in "ทล-mail".
+- **An amount with a space after its comma,** "235, 400.00 บาท", is not compared with its words. One with a bare space, "1 500 บาท", still is, since leaving it would miss "ข้อ 5 126,500.00 บาท".
+
+**Not changed:** "PDFออก" is still marked, as "IPนอก" is; and a house's number after "ที่" alone and before "อำเภอ" or "อาคาร" is still taken for a year.

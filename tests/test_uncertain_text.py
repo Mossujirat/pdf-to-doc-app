@@ -1,5 +1,7 @@
 """Uncertain text: OCR text the converter cannot confirm is marked where it appears, and counted."""
 
+import time
+
 from docx.text.paragraph import Paragraph
 from docx_reader import read_docx, runs
 from fake_ocr import FakeEngine, Unsure
@@ -54,7 +56,7 @@ def test_a_misread_cut_into_pieces_is_marked_whole_when_a_look_alike_letter_make
 
 def test_a_persons_name_is_not_taken_for_a_misread_of_a_common_word() -> None:
     # "สมใจ" is a name, though "สนใจ" (interested) is the commoner word; after the name, words count again.
-    for line in ("ลงนามโดยนางสาวสมใจ ดีมาก", "ลงนามโดย ดร.สมใจ ดีมาก", "ลงนามโดยคุณสมใจ ดีมาก"):
+    for line in ("ลงนามโดยนางสาวสมใจ ดีมาก", "ลงนามโดย ดร.สมใจ ดีมาก", "ลงนามโดยคุณสมใจ ดีมาก", "ลงนามโดย น.ส.สมใจ ดีมาก", "ลงนามโดย ผศ. สมใจ ดีมาก"):
         result = convert(scan(), ocr=FakeEngine([f"{line} นับจากวันทีลงนาม"]))
 
         assert markdown_pages(result) == [f"{line} นับจาก<mark>วันที</mark>ลงนาม"]
@@ -240,10 +242,12 @@ def test_an_english_word_read_with_a_thai_look_alike_letter_is_marked() -> None:
 
 
 def test_an_english_word_joined_to_thai_consonants_read_in_place_of_its_own_is_marked() -> None:
-    # "E-mail" read as "E-ทล", and "Version" as "Verรอน".
-    result = convert(scan(), ocr=FakeEngine(["ส่งทาง E-ทล หรือดู Verรอน ล่าสุด"]))
+    # "E-mail" read as "E-ทล", "Version" as "Verรอน", and "on-line" as "อท-line".
+    result = convert(scan(), ocr=FakeEngine(["ส่งทาง E-ทล หรือดู Verรอน ล่าสุด แบบ อท-line"]))
 
-    assert markdown_pages(result) == ["ส่งทาง <mark>E-ทล</mark> หรือดู <mark>Verรอน</mark> ล่าสุด"]
+    assert markdown_pages(result) == [
+        "ส่งทาง <mark>E-ทล</mark> หรือดู <mark>Verรอน</mark> ล่าสุด แบบ <mark>อท-line</mark>"
+    ]
 
 
 def test_a_number_that_mixes_thai_and_arabic_digits_is_marked() -> None:
@@ -316,10 +320,29 @@ def test_amounts_that_agree_with_their_words_are_not_marked() -> None:
         "ค่าปรับ ๓๕๐.๒๕ บาท (สามร้อยห้าสิบบาทยี่สิบห้าสตางค์)",
         "เงินสด 73,000 บาท (จำนวนเป็นตัวอักษร เจ็ดหมื่นสามพัน บาทถ้วน)",
         "งบประมาณ 2.5 ล้านบาท (สองล้านห้าแสนบาท)",
+        # The engine read a space after the comma.
+        "วงเงิน 128, 500.00 บาท (หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาทถ้วน)",
     ]
 
     for line in lines:
         assert markdown_pages(convert(scan(), ocr=FakeEngine([line]))) == [line]
+
+
+def test_an_amount_after_another_number_is_still_compared_with_its_words() -> None:
+    result = convert(scan(), ocr=FakeEngine(["ข้อ 5 126,500.00 บาท (หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาทถ้วน)"]))
+
+    assert markdown_pages(result) == [
+        "ข้อ 5 <mark>126,500.00</mark> บาท (<mark>หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาท</mark>ถ้วน)"
+    ]
+
+
+def test_a_very_long_run_of_letters_does_not_hold_up_the_conversion() -> None:
+    # Searched again from each letter of the run, this took about 10 seconds; it takes under one.
+    started = time.perf_counter()
+
+    convert(scan(), ocr=FakeEngine(["a" * 20_000]))
+
+    assert time.perf_counter() - started < 5
 
 
 def test_a_document_numbers_year_that_lost_a_digit_is_marked() -> None:

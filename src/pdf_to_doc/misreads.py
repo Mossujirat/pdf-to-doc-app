@@ -36,11 +36,12 @@ _SCRIPT_RUN = re.compile(rf"[A-Za-z]+|(?:{THAI_LETTER}|{THAI_DIGIT})+")
 # Thai consonants the Thai recogniser reads in place of Latin letters: ร for s, ท and ก for n, น for
 # u, อ for o, ล for a, ฐ and ย for g, พ for w. Two or three of them joined to a Latin word are its own
 # letters misread, as in "Verรอน" or "E-ทล". Thai words joined to one on purpose, such as "ของABC" or
-# "ไม้MDF", nearly always hold another letter.
+# "ไม้MDF", nearly always hold another letter. The search starts only where a word does: from each letter
+# of a very long run, it would take seconds.
 _LATIN_READ_AS_THAI = "[รทกนอลฐยพ]{2,3}"
 _LATIN_WORD_PART_THAI = re.compile(
-    rf"[A-Za-z]+-?{_LATIN_READ_AS_THAI}(?!{THAI_LETTER}|{THAI_DIGIT})[A-Za-z]*"
-    rf"|(?<!{THAI_LETTER})(?<!{THAI_DIGIT}){_LATIN_READ_AS_THAI}[A-Za-z]+"
+    rf"(?<![A-Za-z])[A-Za-z]+-?{_LATIN_READ_AS_THAI}(?!{THAI_LETTER}|{THAI_DIGIT})[A-Za-z]*"
+    rf"|(?<!{THAI_LETTER})(?<!{THAI_DIGIT}){_LATIN_READ_AS_THAI}-?[A-Za-z]+"
 )
 # Each month's names, full in Thai and English, and abbreviated in Thai, with the most days it has.
 _MONTHS = (
@@ -83,9 +84,11 @@ _DOCUMENT_YEAR = re.compile(
     rf"(?P<year>[2๒][5๕](?:{DIGIT}|{DIGIT}{{3,}}))(?!{DIGIT}|/|\s*(?:หมู่|ม\.|ซอย|ซ\.|ถนน|ถ\.|แขวง|ตำบล|ต\.))"
 )
 _NUMBER_WORDS = r"(?:(?:ศูนย์|หนึ่ง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)\s*)+"
-# An amount in baht in digits, then in words in parentheses, as contracts write it twice.
+# An amount in baht in digits, then in words in parentheses, as contracts write it twice. The digits start
+# where the number does, for speed as above, and not after a comma and a space, as in "235, 400.00", which
+# is one number with a space read into it.
 _AMOUNT_TWICE = re.compile(
-    rf"(?P<digits>{DIGITS}(?:[.,]{DIGITS})*)[.\-\s]*บาท\s*(?:ถ้วน\s*)?\(\s*(?:จำนวน)?(?:เงิน)?(?:เป็น)?(?:ตัวอักษร)?\s*"
+    rf"(?<!{DIGIT})(?<!{DIGIT}[.,])(?<!{DIGIT},\s)(?P<digits>{DIGITS}(?:[.,]{DIGITS})*)[.\-\s]*บาท\s*(?:ถ้วน\s*)?\(\s*(?:จำนวน)?(?:เงิน)?(?:เป็น)?(?:ตัวอักษร)?\s*"
     rf"(?P<words>(?P<baht>{_NUMBER_WORDS})บาท(?:\s*(?P<satang>{_NUMBER_WORDS})สตางค์)?)"
 )
 
