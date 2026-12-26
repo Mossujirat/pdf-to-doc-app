@@ -33,9 +33,11 @@ def uncertain_spans(
     """Where a block's text is uncertain, neighbours made one stretch. `pieces` are what
     the text was joined from, in reading order. Only what OCR read can be uncertain:
     - a box read with low confidence, all of it
-    - in any other box, Thai words the word list does not hold, which a misread mark or letter usually leaves,
-      those that fit the words around them far worse than a look-alike, words and numbers shaped like a
-      misread, such as letters among a number's digits, and `misread_abbreviations`, the document's own
+    - in any other box:
+      - Thai words the word list does not hold, which a misread mark or letter usually leaves
+      - Thai words it does hold that fit the words around them far worse than a look-alike would
+      - words and numbers shaped like a misread, such as letters among a number's digits
+      - `misread_abbreviations`, found over the whole document
     """
     doubtful = unknown_word_spans(text) + out_of_place_spans(text) + misread_spans(text)
     doubtful += tuple(m.span() for m in ABBREVIATION.finditer(text) if m.group() in misread_abbreviations)

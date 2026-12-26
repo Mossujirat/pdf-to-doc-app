@@ -54,11 +54,10 @@ def test_a_misread_cut_into_pieces_is_marked_whole_when_a_look_alike_letter_make
 
 def test_a_persons_name_is_not_taken_for_a_misread_of_a_common_word() -> None:
     # "สมใจ" is a name, though "สนใจ" (interested) is the commoner word; after the name, words count again.
-    line = "ลงนามโดยนางสาวสมใจ ดีมาก"
+    for line in ("ลงนามโดยนางสาวสมใจ ดีมาก", "ลงนามโดย ดร.สมใจ ดีมาก", "ลงนามโดยคุณสมใจ ดีมาก"):
+        result = convert(scan(), ocr=FakeEngine([f"{line} นับจากวันทีลงนาม"]))
 
-    result = convert(scan(), ocr=FakeEngine([f"{line} นับจากวันทีลงนาม"]))
-
-    assert markdown_pages(result) == [f"{line} นับจาก<mark>วันที</mark>ลงนาม"]
+        assert markdown_pages(result) == [f"{line} นับจาก<mark>วันที</mark>ลงนาม"]
 
 
 def test_a_transliterated_word_the_segmenter_cuts_up_is_not_marked() -> None:
@@ -300,6 +299,46 @@ def test_dates_that_can_be_are_not_marked() -> None:
     result = convert(scan(), ocr=FakeEngine([line]))
 
     assert markdown_pages(result) == [line]
+
+
+def test_an_amount_that_differs_from_its_own_words_is_marked_with_them() -> None:
+    # The page says 128,500.00; the engine read an 8 as a 6, and nothing says which of the two is wrong.
+    result = convert(scan(), ocr=FakeEngine(["วงเงิน 126,500.00 บาท (หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาทถ้วน)"]))
+
+    assert markdown_pages(result) == [
+        "วงเงิน <mark>126,500.00</mark> บาท (<mark>หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาท</mark>ถ้วน)"
+    ]
+
+
+def test_amounts_that_agree_with_their_words_are_not_marked() -> None:
+    lines = [
+        "วงเงิน 128,500.00 บาท (หนึ่งแสนสองหมื่นแปดพันห้าร้อยบาทถ้วน)",
+        "ค่าปรับ ๓๕๐.๒๕ บาท (สามร้อยห้าสิบบาทยี่สิบห้าสตางค์)",
+        "เงินสด 73,000 บาท (จำนวนเป็นตัวอักษร เจ็ดหมื่นสามพัน บาทถ้วน)",
+        "งบประมาณ 2.5 ล้านบาท (สองล้านห้าแสนบาท)",
+    ]
+
+    for line in lines:
+        assert markdown_pages(convert(scan(), ocr=FakeEngine([line]))) == [line]
+
+
+def test_a_document_numbers_year_that_lost_a_digit_is_marked() -> None:
+    for before, year, after in (
+        ("ตามประกาศ ที่ ๗๓/", "๒๕๑", " เรื่อง วันหยุด"),
+        ("ตามคำสั่งที่ 73/", "251", " เรื่อง วันหยุด"),
+        ("ตามสัญญาเลขที่ 12/", "256", " ลงวันที่ 5 มกราคม 2560"),
+    ):
+        result = convert(scan(), ocr=FakeEngine([before + year + after]))
+
+        assert markdown_pages(result) == [f"{before}<mark>{year}</mark>{after}"]
+
+
+def test_a_document_numbers_whole_year_and_numbers_that_are_no_year_are_not_marked() -> None:
+    # A house's number, twice, and a ministry's letter, whose number after the slash counts its letters.
+    lines = ["ตามประกาศ ที่ ๗๓/๒๕๕๑ เรื่อง วันหยุด", "สำนักงานตั้งอยู่เลขที่ 99/256 ถนนพหลโยธิน", "บ้านพัก ที่ 99/255 หมู่ 5", "หนังสือ ที่ ศธ0512/256 ลงนามแล้ว"]
+
+    for line in lines:
+        assert markdown_pages(convert(scan(), ocr=FakeEngine([line]))) == [line]
 
 
 def test_thai_text_joined_to_an_english_name_on_purpose_is_not_marked() -> None:

@@ -83,12 +83,12 @@ The 10-page scanned Thai contract of ticket 42 was converted on 2026-11-10 with 
 
 - **Where:** `look_alikes.py` holds the look-alike letters and the words a misread may stand for; `word_pairs.py` reads the counts; the rules are in `words.py` and `misreads.py`.
 - **The table:** pairs seen 3 times or more, 2.2 MB, about 30 MB in memory. Cut at 5 it is a third smaller, but began to mark codes such as "บร" in a patent's number.
-- **The level** is 5.5, as a natural logarithm, against 6 when it was decided. On law text it adds 0.02 marks a page. On the samples it adds 15 marks, about 11 of them misreads, and it catches this ticket's own "เงินทนวิจัย".
+- **The level** is 5.5, as a natural logarithm, against 6 when it was decided. On law text it adds 0.02 marks a page. On the samples it adds 15 marks, about 11 of them misreads, and it catches "เงินทนวิจัย" where "เงิน" is a word of its own. Where the tokenizer joins it to the word before, as in "รับเงินทนวิจัย", the misread still goes unmarked.
 
 **Changed from the plan, each from measuring:**
-- **People's names are left out** of the new signal, after นาย, นาง or นางสาว. Of 1,500 made-up names, over 40 were newly marked, such as "สมใจ" for "สนใจ"; now 3 are.
+- **People's names are left out** of the new signal, after นาย, นาง, นางสาว, คุณ or ดร. Of 1,500 made-up names, over 40 were newly marked, such as "สมใจ" for "สนใจ"; now 3 are.
 - **An abbreviation must have three or four consonants.** With two, the "ตร." of "ตร.ม." was marked beside "ดร.".
-- **Latin words:** the Thai consonants must be ones OCR reads in place of Latin letters (ร ท ก น อ ล ฐ ย พ), so that "ของABC" and "รวมIn" are left.
+- **Latin words:** the Thai consonants must be ones OCR reads in place of Latin letters (ร ท ก น อ ล ฐ ย พ), so that "ของABC" and "รวมIn" are left. A Thai word spelt only with those letters is still marked, as in "IPนอก".
 
 **Measured on the four samples,** 159 pages, with the OCR readings recorded once:
 

@@ -1,5 +1,5 @@
-"""Makes the table of Thai word pairs that uncertain text judges a word's neighbours by
-(`src/pdf_to_doc/word_pairs.py`), from the counts PyThaiNLP publishes of the Thai National Corpus,
+"""Makes `src/pdf_to_doc/word_pairs.npz`, the table of Thai word pairs that uncertain text judges a
+word's neighbours by (`word_pairs.py` reads it), from the counts PyThaiNLP publishes of the Thai National Corpus,
 which are CC0. The table is kept in the repo, so this is run only to change it:
 
     uv run python scripts/build_word_pairs.py

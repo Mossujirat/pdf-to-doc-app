@@ -1,9 +1,13 @@
 """Misread shapes: words and numbers whose shape shows a typical OCR misread, though the engine
 read them with confidence, such as letters among a number's digits, an amount whose commas do not
-part it in threes, or a date that cannot be. English words and numbers are not looked up in a word
-list, since a contract's names, codes and abbreviations would fill it with false alarms."""
+part it in threes or that differs from its own words, or a date that cannot be. English words and
+numbers are not looked up in a word list, since a contract's names, codes and abbreviations would
+fill it with false alarms."""
 
 import re
+from decimal import Decimal, InvalidOperation
+
+from pythainlp.util import thaiword_to_num
 
 from pdf_to_doc.model import Span
 from pdf_to_doc.thai import DIGIT, DIGITS, THAI_DIGIT, THAI_LETTER
@@ -71,6 +75,20 @@ _YEAR = re.compile(
     rf"(?P<year>{DIGITS})(?!{DIGIT}|[.,]{DIGIT})"
 )
 
+# The year in a document's number, as in "ที่ ๗๓/๒๕๕๑", a digit short or over: one that still starts as
+# a Buddhist year does. Numbers of the same shape are left: a house's, as in "เลขที่ 99/256" or before
+# "หมู่ 5", and a ministry's letter's, as in "ที่ ศธ 0512/256", whose second number counts its letters.
+_DOCUMENT_YEAR = re.compile(
+    rf"(?:(?<!{THAI_LETTER})ที่|(?:สัญญา|หนังสือ|คำสั่ง|ประกาศ)(?:เลข)?ที่|ฉบับที่)\s*{DIGIT}{{1,4}}/"
+    rf"(?P<year>[2๒][5๕](?:{DIGIT}|{DIGIT}{{3,}}))(?!{DIGIT}|/|\s*(?:หมู่|ม\.|ซอย|ซ\.|ถนน|ถ\.|แขวง|ตำบล|ต\.))"
+)
+_NUMBER_WORDS = r"(?:(?:ศูนย์|หนึ่ง|เอ็ด|สอง|ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)\s*)+"
+# An amount in baht in digits, then in words in parentheses, as contracts write it twice.
+_AMOUNT_TWICE = re.compile(
+    rf"(?P<digits>{DIGITS}(?:[.,]{DIGITS})*)[.\-\s]*บาท\s*(?:ถ้วน\s*)?\(\s*(?:จำนวน)?(?:เงิน)?(?:เป็น)?(?:ตัวอักษร)?\s*"
+    rf"(?P<words>(?P<baht>{_NUMBER_WORDS})บาท(?:\s*(?P<satang>{_NUMBER_WORDS})สตางค์)?)"
+)
+
 
 def misread_spans(text: str) -> tuple[Span, ...]:
     """Where the text's words and numbers are shaped like a misread, in order."""
@@ -82,6 +100,13 @@ def misread_spans(text: str) -> tuple[Span, ...]:
     ]
     numbers += [match.span("year") for match in _YEAR.finditer(text) if _year_lost_or_gained_a_digit(match["year"])]
     numbers += [match.span("day") for match in _DAY_AND_MONTH.finditer(text) if _day_the_month_lacks(match)]
+    numbers += [match.span("year") for match in _DOCUMENT_YEAR.finditer(text)]
+    numbers += [
+        match.span(part)
+        for match in _AMOUNT_TWICE.finditer(text)
+        if _digits_and_words_differ(match)
+        for part in ("digits", "words")
+    ]
     words = [
         match.span()
         for match in _LATIN_WORD.finditer(text)
@@ -154,6 +179,20 @@ def _year_lost_or_gained_a_digit(year: str) -> bool:
 def _day_the_month_lacks(date: re.Match[str]) -> bool:
     """Whether a date's day is 0, or more days than its month has, such as "39 พฤษภาคม"."""
     return not 1 <= int(date["day"]) <= _DAYS_IN[date["month"]]
+
+
+def _digits_and_words_differ(amount: re.Match[str]) -> bool:
+    """Whether an amount written twice is two amounts: OCR misread one, or the page itself disagrees."""
+    try:
+        digits = Decimal(amount["digits"].replace(",", ""))
+        words = Decimal(_number_in_words(amount["baht"])) + Decimal(_number_in_words(amount["satang"] or "ศูนย์")) / 100
+    except (InvalidOperation, ValueError):
+        return False
+    return digits != words
+
+
+def _number_in_words(words: str) -> int:
+    return thaiword_to_num(re.sub(r"\s", "", words))
 
 
 def _l_read_for_i(word: str) -> bool:

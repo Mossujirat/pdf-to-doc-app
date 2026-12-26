@@ -6,7 +6,7 @@
 
 **Blocked by:** 37
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Branch:** `fix/misreads-that-look-right`
 
@@ -38,3 +38,24 @@ A signal this ticket did not name: Thai contracts often write an amount twice, i
 - **A year of the wrong length after a document number is marked,** as in "ที่ ๑๕๖/๒๕๒".
 - **Not in this ticket:** totals and VAT in tables, and numbers unlike their column. They go to a new ticket, 54, with what ticket 35 leaves. One known limitation stands for both.
 - **Delivery:** with ticket 35, on its branch.
+
+**2026-12-26, built**
+
+Both rules are in `misreads.py`.
+- **An amount and its words** are compared only when the words read as a number up to "บาท", with any satang after it. "2.5 ล้านบาท" is not compared.
+- **The year** must start with 25 and have three digits, or five or more. A house's number, "เลขที่ 99/256", and a ministry's letter's, "ที่ ศธ 0512/256", have the same shape and are left, so this is narrower than the plan. The spec lists what may stand before it.
+
+**Checked:**
+- **Public Thai law text,** 540,000 characters: 14 amounts written twice, none marked, and no year marked.
+- **The four samples:** the rules mark the one amount whose words disagree on the page itself, and the one year that lost a digit. No other mark is new.
+
+**2026-12-26, after code review of tickets 35 and 40**
+
+**Fixed:**
+- the year is also checked after "คำสั่งที่" and "ฉบับที่", and left before an address, "ที่ 99/255 หมู่ 5";
+- names after คุณ and ดร. are left out of ticket 35's new signal too;
+- names and docstrings that did not say what the code does.
+
+**Not changed:** a review asked for the year in "ที่ ศธ 0512/256" to be marked. The number after the slash of a ministry's letter counts its letters and is no year.
+
+**Run on the final code:** pytest, 903 passed and 1 skipped; `ocr` and `slow`, 35 passed; mypy clean.

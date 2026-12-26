@@ -27,12 +27,12 @@ _LONGEST_ABBREVIATION = 4
 _MOST_PIECES = 3
 # How much likelier a look-alike must be than the word read, beside the words around it, before the
 # word is taken for a misread, as a natural logarithm: about 250 times. On the samples, about 8 in 10
-# of the words this marks are misreads and 1 in 10 are right. At 7, fewer are right, but the misreads
-# lost are more than the right words spared; at 4.5, Thai law text gets a third more marks (ticket 35).
+# of the words this marks are misreads and 1 in 10 are right. At 7, fewer right words are
+# marked, but more misreads than that are lost; at 4.5, Thai law text gets a third more marks (ticket 35).
 _OUT_OF_PLACE = 5.5
 # Titles before a person's name, which is not judged by the words around it: "สมใจ" is a name, not
 # "สนใจ" misread. How long the name and the surname may each be, where OCR lost the space after them.
-_TITLES = frozenset({"นาย", "นาง", "นางสาว"})
+_TITLES = frozenset({"นาย", "นาง", "นางสาว", "คุณ", "ดร."})
 _LONGEST_NAME = 20
 # Mai yamok (repeat the word) and paiyannoi (abbreviation) are tokens of their
 # own when they follow a word, and no word list has them.
@@ -83,7 +83,7 @@ def unknown_word_spans(text: str) -> tuple[Span, ...]:
     unknown = [index for index, token in enumerate(tokens) if _is_thai_word(token.text) and not in_word_list(token.text)]
     known = {joined for index in unknown for joined in _in_a_title(text, tokens, index)}
     return tuple(
-        _around(_with_its_syllables(tokens, index), _whole_misread(tokens, index))
+        _covering(_with_its_syllables(tokens, index), _whole_misread(tokens, index))
         for index in unknown
         if index not in known and not _written_so_on_purpose(text, tokens, index)
     )
@@ -234,7 +234,7 @@ def _may_be_a_piece(token: str) -> bool:
     return _THAI_ONLY.fullmatch(token) is not None and token not in pythainlp_common_words()
 
 
-def _around(one: Span, other: Span) -> Span:
+def _covering(one: Span, other: Span) -> Span:
     """The span that covers both."""
     return min(one[0], other[0]), max(one[1], other[1])
 

@@ -30,7 +30,7 @@ _AS_OFTEN = 5
 
 
 def words_misread_as(read: str) -> tuple[str, ...]:
-    """The common words that OCR may have read as `read`, by losing one mark or taking one letter
+    """The words, all but rare ones, that OCR may have read as `read`, by losing one mark or taking one letter
     for another shaped like it, such as "ทุน" for "ทน" and "ชอบ" for "ซอบ". Not cached: a cache would
     hold the document's text after its conversion."""
     regained = (read[:place] + mark + read[place:] for place in range(1, len(read) + 1) for mark in _LOST)
@@ -38,7 +38,7 @@ def words_misread_as(read: str) -> tuple[str, ...]:
     return tuple({word for word in (*regained, *_swapped(read)) if word in known and times_seen(word) >= _RARE})
 
 
-def misread_abbreviations(texts: Iterable[str]) -> frozenset[str]:
+def find_misread_abbreviations(texts: Iterable[str]) -> frozenset[str]:
     """The abbreviations in a document's texts that may be a misread of a far more frequent one,
     such as "บพย" once or twice where "บพข" stands 19 times."""
     times = Counter(match.group() for text in texts for match in ABBREVIATION.finditer(text))
