@@ -40,3 +40,12 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
 **To decide at triage**
 - Whether a garbled footer can be matched by more than its text, such as its place and size on pages in a row, without taking a repeated heading for furniture.
 - Whether this is worth more rules at all: what is left is a few rows in one certificate and one order.
+
+## Comments
+
+**2026-12-26, put off by the user**
+
+- **Put off, and left open:** the next deploy no longer waits for this ticket, as the user had chosen on 2026-11-28. Nothing here has been built. The status stays `needs-triage`.
+- **Why:** the user puts the file's content first. What is left is mostly extra text, not lost text, and the looser match tried for ticket 44 lost content on 2 pages.
+- **The known limitation** on page furniture points here from the next release, with its wording kept.
+- **Take it up again** when a real file shows leftover furniture getting in the way of reading.

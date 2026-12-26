@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** needs-triage
+**Status:** done
 
 **Seen on:** a 110-page Thai contract among the local samples in `docs/example_pdf/`, converted on 2026-10-23 with the user's permission. None of its 91 OCR pages has a placeholder; its only placeholders are on two text pages. That follows the spec, which gives OCR pages no placeholders on the grounds that they are images themselves.
 
@@ -101,3 +101,7 @@ The 10-page scanned Thai contract of ticket 42 was converted on 2026-11-10 with 
   Their Comments hold the measurements.
 - **What is left** is ticket 47, `47-pictures-the-layout-model-misses-on-scans.md`: signatures in black ink, coloured ink under rows of print, and logos, pictures and QR codes the model misses.
 - **This ticket stays open until the release is written.** The known limitation on the what's-new page points here. When the release is written, the user rewords it to point to ticket 47, and this ticket is closed.
+
+**2026-12-26, at the release**
+
+The user approved the release's wording, which lists this ticket's fix. The known limitation on pictures in scans is reworded and points to tickets 51 and 52, not to 47 as planned on 2026-11-13, since 47 is built and goes out in the same release. This ticket is closed. It is not deployed yet.

@@ -12,7 +12,7 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
 
 **Blocked by:** none
 
-**Status:** ready-for-human
+**Status:** done
 
 **Split from:** ticket 22, on 2026-11-11. Its comment of that day holds the measurements.
 
@@ -149,3 +149,6 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 - **This ticket's wording about `_FURTHER_IN_PAGES`** is corrected: it counts the row's own page, and rule a's 3 pages are others.
 - **The samples' outputs now:** the 110-page contract loses 1 row more than on `main`, the supplement 7. Each was read; none is content, and no row comes back.
 
+**2026-12-26, at the release**
+
+The user approved the release's wording, which lists this ticket's fix. The known limitation on page furniture keeps its wording and points to ticket 48. This ticket is closed. It is not deployed yet.

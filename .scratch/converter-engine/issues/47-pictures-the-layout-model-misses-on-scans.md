@@ -10,7 +10,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Split from:** ticket 38, on 2026-11-13, by its last ticket (`.scratch/pictures-inside-scans/issues/05`).
 
@@ -134,3 +134,7 @@ Measured on the three samples with scans, on this machine, numbers only. OCR, th
 
   Each rule is checked by breaking the code on purpose.
 - **Measured again on the samples** at the end, numbers only, with the outputs deleted.
+
+**2026-12-26, at the release**
+
+The user approved the release's wording, which lists signatures in coloured and black ink. The known limitation now points to tickets 51 and 52: placeholders on scans may be missing or of the wrong kind, such as a signature with no row to sign on near it as `[รูปภาพ]`, or a stamp as `[ลายเซ็น]`, so they do not tell whether a document is signed. The home page names very faint signatures as what may be missed, no longer signatures in black ink. This ticket is closed. It is not deployed yet.
