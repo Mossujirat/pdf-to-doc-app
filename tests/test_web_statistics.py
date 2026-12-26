@@ -5,6 +5,7 @@ the public app."""
 from dataclasses import replace
 from typing import Any
 
+import pytest
 from fake_clock import FakeClock
 from fake_cloudflare import failing
 from fake_sandbox import FakeSandbox
@@ -51,10 +52,55 @@ def test_conversions_are_counted_by_how_they_ended_with_their_pages_refusals_and
     since_start = counted(statistics)["since_start"]
     assert since_start["conversions"] == {"finished": 1, "refused": 1, "failed": 1, "timed_out": 1}
     assert since_start["pages"] == {"text": 2}
-    assert since_start["refusals"] == {"UnsupportedFormat": 1, "another site": 1}
+    assert since_start["refusals"] == {"UnsupportedFormat": 1, "upload: another site": 1}
     assert since_start["bot_check_failures"] == {"failed": 1}
     assert since_start["peak_sandbox_memory"] == 1_300_000_000
     assert since_start["longest_sandbox_cpu_time"] == 1700.0
+
+
+@pytest.mark.parametrize(
+    ("origin", "named"),
+    [
+        pytest.param(None, "no origin", id="no origin"),
+        pytest.param("null", "null origin", id="an origin the browser will not name"),
+        pytest.param("https://attacker.example", "another site", id="another site"),
+        pytest.param("http://[", "another site", id="an origin that is no address"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("method", "path", "asked_for"),
+    [
+        pytest.param("POST", "/conversions", "upload", id="an upload"),
+        pytest.param("POST", "/conversions/unknown/cancel", "cancel or delete", id="a cancel"),
+        pytest.param("POST", "/conversions/unknown/delete", "cancel or delete", id="a delete"),
+        pytest.param("POST", "/", "other address", id="the home page"),
+        pytest.param("POST", "/xmlrpc.php", "other address", id="a page the site does not have"),
+        pytest.param("PUT", "/conversions", "other address", id="no upload, by its method"),
+        pytest.param("OPTIONS", "/", "other address", id="a question about the site"),
+    ],
+)
+def test_a_request_from_elsewhere_is_counted_by_what_it_asked_for_and_the_origin_it_named(
+    method: str, path: str, asked_for: str, origin: str | None, named: str
+) -> None:
+    statistics = Statistics(FakeClock().wall)
+
+    with browser(FakeSandbox(), statistics=statistics) as client:
+        client.headers.pop("origin")
+        response = client.request(method, path, headers={} if origin is None else {"origin": origin})
+
+    assert response.status_code == 403
+    assert counted(statistics)["since_start"]["refusals"] == {f"{asked_for}: {named}": 1}
+
+
+def test_a_request_from_one_of_the_sites_own_pages_is_not_counted_as_from_elsewhere() -> None:
+    statistics = Statistics(FakeClock().wall)
+
+    with browser(FakeSandbox(), statistics=statistics) as client:
+        converted(client, SOURCE)
+        for path in ["/conversions/unknown/cancel", "/conversions/unknown/delete", "/xmlrpc.php"]:
+            assert client.post(path).status_code == 404
+
+    assert counted(statistics)["since_start"]["refusals"] == {}
 
 
 def test_pages_kept_as_images_are_counted_as_a_kind_of_their_own() -> None:

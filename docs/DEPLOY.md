@@ -159,6 +159,13 @@ scripts/deploy.sh staging --stop      # stop staging
 - It refuses a commit behind what production runs. A rollback is a revert on `main`, deployed like any change. The revert takes the release it undoes off the what's-new page.
 - It warns, and goes on, when the files the server uses differ from what production runs but `releases.py` does not: a reminder to write the release, which a hotfix may need none of.
 
+**Before production, read the counters and the web app's log,** if anything in them is still to be explained. The deploy replaces the container, and both are lost with it:
+
+```bash
+ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc exec -T web pdf-to-doc-statistics'
+ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs -t web'    # each line with its time
+```
+
 **Running conversions:** a deploy recreates the launcher, which cancels the conversions running. Their pages say that they ended, and nothing of them is left.
 - **Sandboxes left behind:** the new launcher removes any sandbox of its environment as it starts.
 - **Compose:** sandboxes carry the image's compose labels, but `docker compose ps` does not list them as its own (ticket 09). Whether or not compose touches them, the launcher removes them.
@@ -190,6 +197,10 @@ It prints the seconds an OCR page takes.
 - **Logs:** `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs --tail 100 web launcher'`. They never hold a document's content, a file name, an address or a link.
   - Production's Tailscale container keeps no log at all, and uploads none to Tailscale (`--no-logs-no-support`). Its error lines can hold a visitor's address.
 - **Counters:** `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc exec web pdf-to-doc-statistics'`.
+  - **Requests that did not come from the site's own pages** are under `refusals`, as what they asked for and the origin they named:
+    - `upload`, `cancel or delete`, or `other address`, which is most often a scanner;
+    - `no origin`, `null origin` or `another site`.
+  - **`upload: null origin` or `upload: no origin`** may be a visitor whose browser hides where a request came from.
 - **Health:** `/health` answers `ok`.
 - **The watchdog's log:** `ssh gmt 'cat ~/.local/state/pdf-to-doc/watch-tailscale.log'`. It gets a line only when the node was offline, could not be asked, or was restarted. No log means none of that has happened.
 

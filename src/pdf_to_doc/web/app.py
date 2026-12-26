@@ -49,6 +49,7 @@ _TOKEN_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-_")  # UR
 _STATIC = Path(__file__).parent / "static"
 # How often expired conversions are looked for when no request comes, in seconds.
 _FORGET_EVERY = 15
+_CANCEL_OR_DELETE = re.compile(r"/conversions/[^/]+/(cancel|delete)")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")  # a commit's hash, whole or abbreviated, as git writes it
 _MEDIA_TYPES: dict[OutputFormat, str] = {
     "markdown": "text/markdown; charset=utf-8",
@@ -127,7 +128,7 @@ def create_app(
         error is logged by its type and its route alone: its message could quote a conversion,
         and the address holds the conversion's link."""
         if request.method not in ("GET", "HEAD") and not from_this_site(request):
-            response: Response = refuse("another site", pages.from_another_site(), 403)
+            response: Response = refuse(f"{_asked_for(request)}: {_named_origin(request)}", pages.from_another_site(), 403)
         else:
             try:
                 response = await call_next(request)
@@ -156,7 +157,12 @@ def create_app(
         make it name this site as the origin."""
         origin = request.headers.get("origin")
         site = settings.hostname or request.headers.get("host")
-        return origin is not None and site is not None and urlsplit(origin).netloc == site
+        if origin is None or site is None:
+            return False
+        try:
+            return urlsplit(origin).netloc == site
+        except ValueError:  # not an address, so not this site's
+            return False
 
     @app.exception_handler(404)
     async def not_found(request: Request, error: Exception) -> HTMLResponse:
@@ -258,6 +264,27 @@ def create_app(
         return Response(conversion.outputs[found], media_type=_MEDIA_TYPES[found], headers=headers)
 
     return app
+
+
+def _asked_for(request: Request) -> str:
+    """What a request that changes something asked for, by kind: never the address itself."""
+    path = request.url.path
+    if request.method == "POST" and path == "/conversions":
+        return "upload"
+    if request.method == "POST" and _CANCEL_OR_DELETE.fullmatch(path):
+        return "cancel or delete"
+    return "other address"  # nothing the site's pages send: most often a scanner
+
+
+def _named_origin(request: Request) -> str:
+    """What a request from elsewhere named as its origin, by kind: never the origin itself."""
+    match request.headers.get("origin"):
+        case None:
+            return "no origin"
+        case "null":
+            return "null origin"
+        case _:
+            return "another site"
 
 
 def statistics_app(statistics: Statistics) -> FastAPI:
