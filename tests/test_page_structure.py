@@ -3,7 +3,7 @@
 import pymupdf
 import pytest
 from markdown_reader import page_texts
-from pdf_builder import FONT_SIZE, LEFT, SARABUN, Line, Spaced, Styled, pdf
+from pdf_builder import FONT_SIZE, LEFT, SARABUN, Grid, Line, Spaced, Styled, pdf
 
 from pdf_to_doc import convert
 
@@ -47,6 +47,60 @@ def test_text_near_the_edge_of_only_one_page_is_kept() -> None:
     )
 
     assert pages == ["เนื้อหาหน้าแรก\n\nหมายเหตุท้ายหน้า", "เนื้อหาหน้าที่สอง"]
+
+
+def test_a_title_near_the_top_of_a_form_filled_in_for_two_people_is_kept() -> None:
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    lines = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
+    names = ["นายสมชาย ใจดี", "นางสาวสมหญิง รักงาน"]
+
+    forms: list[list[Line]] = [
+        [Styled(title, y=75), Styled(lines[0], y=250), Styled(lines[1], y=350), Styled(name, y=450)] for name in names
+    ]
+    pages = markdown_pages(*forms)
+
+    assert pages == [f"{title}\n\n{lines[0]}\n\n{lines[1]}\n\n{name}" for name in names]
+
+
+def test_a_title_near_the_top_of_a_form_set_in_a_table_is_kept() -> None:
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+
+    def form(name: str) -> list[Line]:
+        rows = (("รายการค่าใช้จ่าย", "จำนวนเงินที่ได้รับ"), ("ค่าตอบแทนการประเมิน", "ห้าพันบาทถ้วน"), ("ผู้รับเงินค่าตอบแทน", name))
+        return [Styled(title, y=75), Grid(rows=rows, widths=(200, 200), y=250)]
+
+    pages = markdown_pages(form("นายสมชาย ใจดี"), form("นางสาวสมหญิง รักงาน"))
+
+    assert [page.split("\n\n")[0] for page in pages] == [title, title]
+
+
+def test_a_header_on_copies_and_on_other_pages_too_is_removed_from_all() -> None:
+    # A page scanned or printed twice in a longer document: the header repeats on pages that are no copies.
+    header = Styled("สัญญาเลขที่ T-001 ฉบับลงนาม", size=14, y=TOP_EDGE)
+    twice: list[Line] = [header, Styled("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", y=300)]
+
+    pages = markdown_pages(twice, twice, [header, Styled("ผู้รับทุนต้องส่งรายงาน", y=300)])
+
+    assert pages == ["ผู้ให้ทุนจะจ่ายเงินเป็นงวด", "ผู้ให้ทุนจะจ่ายเงินเป็นงวด", "ผู้รับทุนต้องส่งรายงาน"]
+
+
+def test_a_header_on_a_long_page_and_a_short_one_that_shares_a_line_with_it_is_removed() -> None:
+    # The short page is no copy of the long one, though all of its body is on both.
+    header = Styled("สัญญาเลขที่ T-001 ฉบับลงนาม", size=14, y=TOP_EDGE)
+    shared = Styled("ทั้งนี้ให้เป็นไปตามระเบียบของผู้ให้ทุน", y=300)
+    clauses = [Styled("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", y=400), Styled("ผู้รับทุนต้องส่งรายงาน", y=500)]
+
+    pages = markdown_pages([header, shared, *clauses], [header, shared])
+
+    assert pages == [f"{shared.text}\n\n{clauses[0].text}\n\n{clauses[1].text}", shared.text]
+
+
+def test_page_numbers_on_copies_of_one_page_are_removed() -> None:
+    line = Styled("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", y=300)
+
+    pages = markdown_pages([line, Styled("1", size=14, y=BOTTOM_EDGE)], [line, Styled("2", size=14, y=BOTTOM_EDGE)])
+
+    assert pages == ["ผู้ให้ทุนจะจ่ายเงินเป็นงวด"] * 2
 
 
 # Headings

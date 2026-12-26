@@ -6,6 +6,8 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from functools import cache
+from itertools import islice
 from statistics import median
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
@@ -47,6 +49,7 @@ _TRAILING_NUMBER = re.compile(rf"\s(?P<page>{_NUMBER})(?:\s*/\s*{_NUMBER})?$")
 # page, and a little further in than the edge band: within this reach, a share of the page's
 # height from an edge, as on a scan pasted into a larger page. Measured on the sample contracts
 # (2026-11-11): footers 81% of the way down, page numbers at 87-89%, a header's second line at 10.7%.
+# A picture found in a scan that is taller than the reach is no page furniture either (see `_image_edge`).
 _OCR_EDGE_REACH = 0.20
 # Rows that OCR read within the reach are the same furniture when their middles lie less than this
 # share of the page's height apart: the same furniture moved by up to 1% from page to page on the
@@ -84,6 +87,9 @@ _SAME_ROW_SIZE = 0.2
 # appendix's own numbers sat at 84-89% of the height on three scans of a sample (2026-11-28).
 # On two pages, a lone number at the head of each is too likely content.
 _PAGE_NUMBERS_IN_A_ROW = 3
+# A page with fewer lines of body than this shares half of them with a page by chance: on a sample
+# contract, 4 of 6 pairs that shared half of the shorter body had a page with one line (2026-12-27).
+_ENOUGH_LINES = 3
 _DIGIT = re.compile(r"\d")  # Thai digits too
 # A numbered list item starts with "1.", "1)", "(1)", "1.2" or "1.2.", or with a Thai
 # letter in brackets, "(ก)" or "ก)", followed by a space. "ก." is left out: it is
@@ -286,8 +292,13 @@ def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
 def _texts(page: PageRows) -> Iterator[str]:
     """The text of each printed line of the page, in tables and out of them."""
     yield from (row.text for row in page.rows)
-    yield from (line.text for table in page.tables for row in table.rows for cell in row for line in cell.lines)
+    yield from (line.text for line in _lines_in_cells(page))
     yield from (row.text for table in page.incomplete_tables for row in table.rows)
+
+
+def _lines_in_cells(page: PageRows) -> Iterator[CellLine]:
+    """Each printed line in the cells of the page's tables."""
+    return (line for table in page.tables for row in table.rows for cell in row for line in cell.lines)
 
 
 def _in_reading_order(
@@ -551,6 +562,15 @@ def _edge(top: float, bottom: float, page: PageRows) -> str | None:
     return "top" if top <= band else "bottom" if bottom >= page.height - band else None
 
 
+def _image_edge(image: PlacedImage, page: PageRows) -> str | None:
+    """The edge an image can be page furniture at. A picture found in a scan that is taller than the
+    reach furniture is looked for in (`_OCR_EDGE_REACH`) is at none: the layout model takes a whole
+    damaged scan for one picture, as it did on the corpus, and that holds the page's content."""
+    if image.in_scan and image.bottom - image.top > _OCR_EDGE_REACH * page.height:
+        return None
+    return _edge(image.top, image.bottom, page)
+
+
 def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     """Drop page furniture: rows at the same edge (top or bottom) that repeat on two or more
     pages, and images of the same size in about the same place at an edge of two or more pages.
@@ -560,35 +580,61 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     Page numbers must follow the pages: a printed number repeats only if it
     stays the same distance from the PDF's own page number. A row near the edge
     of only one page is kept, unless the whole row is a page counter. So is an
-    image near the edge of only one page.
+    image near the edge of only one page, and a row with no page number that repeats
+    only on copies of its page, such as a form's title (see `_copies`). A page that would be left
+    with nothing at all keeps its rows, but for what OCR read in such pictures: a blank page's header
+    is better kept than a page's text lost.
 
     Pictures found in scans, such as initials at the foot of each page, go with what OCR read in
-    them (see `_read_in_furniture`).
+    them (see `_read_in_furniture`), unless they reach too far into the page (see `_image_edge`).
     """
     keys = [[_furniture_key(row, page, number) for row in page.rows] for number, page in enumerate(pages, 1)]
-    pages_per_key = Counter(key for page_keys in keys for key in set(page_keys) if key)
-    read_alike = _furniture_read_alike(pages)
-    images = [[(image, _edge(image.top, image.bottom, page)) for image in page.images] for page in pages]
+    pages_with: dict[str, set[int]] = {}
+    for page_index, page_keys in enumerate(keys):
+        for key in page_keys:
+            if key:
+                pages_with.setdefault(key, set()).add(page_index)
+    copies = _copies(pages)
+
+    def on_other_pages(row: Row, key: str, page_index: int) -> bool:
+        """Whether the row is on another page too: for a row with no page number, one that is no copy of its own."""
+        others = pages_with[key] - {page_index}
+        if _page_counter(" ".join(row.text.split())):
+            return bool(others)
+        return _enough_non_copies(page_index, others, 1, copies)
+
+    read_alike = _furniture_read_alike(pages, copies)
+    images = [[(image, _image_edge(image, page)) for image in page.images] for page in pages]
     furniture = [
         [image for image, edge in page_images if edge and any(_repeats(image, edge, others) for others in images if others is not page_images)]
         for page_images in images
     ]
     in_scans = [[image for image in page_furniture if image.in_scan] for page_furniture in furniture]
     everywhere = [image for page_in_scans in in_scans for image in page_in_scans]
-    return [
-        replace(
+    without: list[PageRows] = []
+    for page_index, (page, page_keys, page_furniture, own) in enumerate(zip(pages, keys, furniture, in_scans)):
+        printed = [
+            (row_index, row, key)
+            for row_index, (row, key) in enumerate(zip(page.rows, page_keys))
+            if not _read_in_furniture(row, own, everywhere)
+        ]
+        left = replace(
             page,
             rows=tuple(
                 row
-                for row_index, (row, key) in enumerate(zip(page.rows, page_keys))
-                if not (key and (pages_per_key[key] >= 2 or _is_counter_only(row)))
+                for row_index, row, key in printed
+                if not (key and (_is_counter_only(row) or on_other_pages(row, key, page_index)))
                 and (page_index, row_index) not in read_alike
-                and not _read_in_furniture(row, own, everywhere)
             ),
             images=tuple(image for image in page.images if image not in page_furniture),
         )
-        for page_index, (page, page_keys, page_furniture, own) in enumerate(zip(pages, keys, furniture, in_scans))
-    ]
+        without.append(replace(left, rows=tuple(row for _, row, _ in printed)) if _emptied(left) else left)
+    return without
+
+
+def _emptied(page: PageRows) -> bool:
+    """Whether a page is left with nothing to show. A kept page still shows its image."""
+    return page.kind != "kept" and not (page.rows or page.tables or page.incomplete_tables or page.images)
 
 
 def _read_in_furniture(row: Row, own: list[PlacedImage], everywhere: list[PlacedImage]) -> bool:
@@ -654,6 +700,10 @@ def _page_counter(text: str) -> re.Match[str] | None:
     return _BARE_PAGE_NUMBER.fullmatch(text) or _PAGE_COUNTER.search(text)
 
 
+# Tells whether two pages, by their indexes, are copies of one page (see `_copies`).
+Copies = Callable[[int, int], bool]
+
+
 @dataclass(frozen=True)
 class _Reading:
     """How a row that OCR read near an edge would look if it were page furniture: what OCR is sure
@@ -670,7 +720,7 @@ class _Reading:
     trailing: bool = False  # the page number is a number at the end of the row
 
 
-def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
+def _furniture_read_alike(pages: list[PageRows], copies: Copies) -> set[tuple[int, int]]:
     """The rows on OCR pages, as (page index, row index), that are page furniture by what OCR read:
     rows near the same edge of other OCR pages, at about the same height, say alike what OCR is
     sure of in them (see `_OCR_EDGE_REACH`). So a letterhead read a little differently on each page
@@ -680,21 +730,13 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
     In the edge band, a row that says the same as on one other page will do. A row that is only
     alike, or further in, or with a page number found only at the end of the row, must repeat on
     `_FURTHER_IN_PAGES` pages, one of them next to its own: two lines of a body a word apart can be
-    as alike as a letterhead OCR misread. Two pages that share half the lines of either's body or more are copies of one page, such as a
-    form filled in for each of several people: what repeats on them is their content, so neither
-    counts for the other. Pages that share a line or two, as a signatory's name, are not.
+    as alike as a letterhead OCR misread. Copies of one page do not count for each other (see `_copies`).
 
     Furniture at another height on some page is found too, near the same edge: a row alike what
     `_ANOTHER_HEIGHT_PAGES` other pages have as furniture (see `_at_another_height`), and page
     numbers on pages in a row (see `_page_numbers_in_a_row`).
     """
     readings = [reading for index, page in enumerate(pages) if page.kind == "ocr" for reading in _readings(page, index)]
-    body_lines = {index: _body_lines(page) for index, page in enumerate(pages) if page.kind == "ocr"}
-
-    def copies(page: int, other: int) -> bool:
-        shared = len(body_lines[page] & body_lines[other])
-        return shared > 0 and 2 * shared >= min(len(body_lines[page]), len(body_lines[other]))
-
     by_edge: dict[str, list[_Reading]] = {}
     for reading in sorted(readings, key=lambda reading: reading.middle):
         by_edge.setdefault(reading.edge, []).append(reading)
@@ -703,21 +745,20 @@ def _furniture_read_alike(pages: list[PageRows]) -> set[tuple[int, int]]:
         middles = [reading.middle for reading in edge_readings]
         for reading in edge_readings:
             near = edge_readings[bisect_left(middles, reading.middle - _SAME_HEIGHT) : bisect_right(middles, reading.middle + _SAME_HEIGHT)]
-            alike = [
-                other
-                for other in near
-                if other.page != reading.page and _alike(reading, other) and not copies(reading.page, other.page)
-            ]
+            alike = [other for other in near if other.page != reading.page and _alike(reading, other)]
+            same = {other.page for other in alike if other.text == reading.text}
             pages_alike = {other.page for other in alike}
-            if reading.in_band and not reading.trailing and any(other.text == reading.text for other in alike):
+            if reading.in_band and not reading.trailing and _enough_non_copies(reading.page, same, 1, copies):
                 found.add((reading.page, reading.row))
-            elif len(pages_alike) >= _FURTHER_IN_PAGES - 1 and pages_alike & {reading.page - 1, reading.page + 1}:
+            elif _enough_non_copies(
+                reading.page, pages_alike & {reading.page - 1, reading.page + 1}, 1, copies
+            ) and _enough_non_copies(reading.page, pages_alike, _FURTHER_IN_PAGES - 1, copies):
                 found.add((reading.page, reading.row))
     return found | _at_another_height(readings, found, copies) | _page_numbers_in_a_row(readings)
 
 
 def _at_another_height(
-    readings: list[_Reading], found: set[tuple[int, int]], copies: Callable[[int, int], bool]
+    readings: list[_Reading], found: set[tuple[int, int]], copies: Copies
 ) -> set[tuple[int, int]]:
     """The rows alike what `_ANOTHER_HEIGHT_PAGES` other pages have as furniture at the same edge, at
     any height within the reach, `found` being that furniture, and set in type about as large (see
@@ -737,14 +778,16 @@ def _at_another_height(
         sayings.setdefault(edge, []).append((median(heights) if heights else None, furniture))
     at_another_height: set[tuple[int, int]] = set()
     for reading in readings:
+        if (reading.page, reading.row) in found:
+            continue
         pages_alike = {
             other.page
             for height, furniture in sayings.get(reading.edge, [])
             if _same_type_size(reading.box_height, height) and _alike(reading, furniture[0])
             for other in furniture
-            if other.page != reading.page and not copies(reading.page, other.page)
+            if other.page != reading.page
         }
-        if len(pages_alike) >= _ANOTHER_HEIGHT_PAGES:
+        if _enough_non_copies(reading.page, pages_alike, _ANOTHER_HEIGHT_PAGES, copies):
             at_another_height.add((reading.page, reading.row))
     return at_another_height
 
@@ -806,16 +849,58 @@ def _readings(page: PageRows, index: int) -> list[_Reading]:
     return readings
 
 
+def _copies(pages: list[PageRows]) -> Copies:
+    """Tells whether two pages, by their indexes, are copies of one page, such as a form filled in for
+    each of several people or a page scanned twice: they share half the lines of either's body or more,
+    as one person's answers can be longer than another's; or half of both, when one has fewer than
+    `_ENOUGH_LINES`. What repeats on copies is their content. Pages that share a line or two, as a
+    signatory's name, are none. Between two OCR pages, lines OCR read alike are shared too (see `_alike_texts`): on the
+    corpus's damaged scans, copies of one page had as few as 2 lines in 10 the same.
+
+    Each pair is compared once, and only as far as it takes to tell."""
+    body_lines = cache(lambda index: _body_lines(pages[index]))
+
+    @cache
+    def compared(page: int, other: int) -> bool:
+        fewer, more = sorted((body_lines(page), body_lines(other)), key=len)
+        needed = max(1, (len(fewer if len(fewer) >= _ENOUGH_LINES else more) + 1) // 2)
+        shared = len(fewer & more)
+        if shared >= needed or len(fewer) < needed or not (pages[page].kind == pages[other].kind == "ocr"):
+            return shared >= needed
+        unlike = 0
+        for line in fewer - more:
+            if any(_alike_texts(line, candidate) for candidate in more):
+                shared += 1
+            else:
+                unlike += 1
+            if shared >= needed or len(fewer) - unlike < needed:
+                break
+        return shared >= needed
+
+    return lambda page, other: compared(min(page, other), max(page, other))
+
+
+def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies) -> bool:
+    """Whether at least `enough` of the `others` are no copies of the page, and so count for it.
+    Looked for from the nearest page on, and no further than it takes, as most pages are no copies."""
+    if len(others) < enough:
+        return False
+    non_copies = (other for other in sorted(others, key=lambda other: abs(other - page)) if not copies(page, other))
+    return sum(1 for _ in islice(non_copies, enough)) >= enough
+
+
 def _body_lines(page: PageRows) -> set[str]:
-    """What OCR is sure of in the page's rows away from its edges (see `_OCR_EDGE_REACH`), each at
-    least `_ALIKE_LENGTH` characters long, so that a word that repeats, such as a label, is not
-    taken for a copied line."""
+    """What OCR is sure of in the page's rows away from its edges (see `_OCR_EDGE_REACH`), and the
+    printed lines of its tables, as a form is often set in one, each at least `_ALIKE_LENGTH`
+    characters long, so that a word that repeats, such as a label, is not taken for a copied line."""
     lines = (
         _sure_text(row)
         for row in page.rows
         if row.y0 > _OCR_EDGE_REACH * page.height and row.y1 < (1 - _OCR_EDGE_REACH) * page.height
     )
-    return {line for line in lines if len(line) >= _ALIKE_LENGTH}
+    in_cells = (" ".join(line.text.split()) for line in _lines_in_cells(page))
+    in_incomplete_tables = (_sure_text(row) for table in page.incomplete_tables for row in table.rows)
+    return {line for line in (*lines, *in_cells, *in_incomplete_tables) if len(line) >= _ALIKE_LENGTH}
 
 
 def _sure_text(row: Row) -> str:
@@ -827,16 +912,19 @@ def _sure_text(row: Row) -> str:
 
 def _alike(reading: _Reading, other: _Reading) -> bool:
     """Whether two readings say the same furniture (see `_OCR_EDGE_REACH`)."""
-    if reading.offset != other.offset:
-        return False
-    if reading.text == other.text:
+    return reading.offset == other.offset and _alike_texts(reading.text, other.text)
+
+
+def _alike_texts(text: str, other: str) -> bool:
+    """Whether OCR may have read the two texts from the same print (see `_ALIKE`)."""
+    if text == other:
         return True
-    shorter, longer = sorted((len(reading.text), len(other.text)))
+    shorter, longer = sorted((len(text), len(other)))
     if shorter < _ALIKE_LENGTH or 2 * shorter < _ALIKE * (shorter + longer):  # too short, or too unlike in length
         return False
-    if _DIGIT.sub("", reading.text) == _DIGIT.sub("", other.text):
+    if _DIGIT.sub("", text) == _DIGIT.sub("", other):
         return False
-    matcher = SequenceMatcher(None, reading.text, other.text, autojunk=False)
+    matcher = SequenceMatcher(None, text, other, autojunk=False)
     return matcher.real_quick_ratio() >= _ALIKE and matcher.quick_ratio() >= _ALIKE and matcher.ratio() >= _ALIKE
 
 

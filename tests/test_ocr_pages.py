@@ -538,15 +538,18 @@ def test_a_note_typed_under_a_column_comes_out_once_at_the_end_of_that_column() 
 
 def test_a_header_stamped_over_scans_in_columns_is_removed_with_the_page_counter() -> None:
     stamp = Styled("เอกสารปกปิด ห้ามเผยแพร่ก่อนได้รับอนุญาต", size=14, y=40)
-    counters = [Styled(f"หน้าที่ {number}/2", size=14, y=800) for number in (1, 2)]
-    scanned = two_columns(THAI_LEFT, THAI_RIGHT, y=TOP)
-    source = pdf(*(Scan(scanned, overlay=[stamp, counter], dpi=50) for counter in counters))
+    counters = [Styled(f"หน้าที่ {number}/3", size=14, y=800) for number in (1, 2, 3)]
+    columns = two_columns(THAI_LEFT, THAI_RIGHT, y=TOP)
+    # The last page is no copy of the others: a stamp on nothing but copies of one page is their content.
+    bodies = [columns, columns, [Styled("เอกสารแนบท้ายสัญญา", y=300)]]
+    source = pdf(*(Scan(body, overlay=[stamp, counter], dpi=50) for body, counter in zip(bodies, counters)))
     # The engine reads the stamp and the counter in each image too.
-    engine = FakeEngine(*([stamp, *scanned, counter] for counter in counters))
+    engine = FakeEngine(*([stamp, *body, counter] for body, counter in zip(bodies, counters)))
 
     pages = markdown_pages(convert(source, ocr=engine))
 
-    assert pages == ["".join(THAI_LEFT) + "\n\n" + "".join(THAI_RIGHT)] * 2
+    in_columns = "".join(THAI_LEFT) + "\n\n" + "".join(THAI_RIGHT)
+    assert pages == [in_columns, in_columns, "เอกสารแนบท้ายสัญญา"]
 
 
 def test_initials_in_the_margin_beside_a_column_do_not_stop_it_being_read_whole() -> None:

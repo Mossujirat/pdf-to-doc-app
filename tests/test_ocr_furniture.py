@@ -174,6 +174,53 @@ def test_copies_of_one_page_keep_the_lines_they_repeat_near_the_edge() -> None:
     assert pages == [f"{title}{''.join(lines)}\n\n{name}" for name in names]
 
 
+def test_copies_of_one_page_that_ocr_misread_differently_keep_the_lines_they_repeat_near_the_edge() -> None:
+    # Seen on the corpus's damaged scans: no line of the body reads the same on any two pages.
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    readings = [
+        ("ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"),
+        ("ได้รับเงินจากผู้ให้ทุนตามรายการดังนี", "คาตอบแทนการประเมินข้อเสนอโครงการ"),
+        ("ได้รับเงินจากผูให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินขอเสนอโครงการ"),
+    ]
+
+    pages = scans(*([Styled(title, y=150), Styled(first, y=250), Styled(second, y=350)] for first, second in readings))
+
+    assert [title in page for page in pages] == [True, True, True]
+
+
+def test_copies_of_a_form_with_answers_of_different_lengths_keep_its_title() -> None:
+    # Found in review: the printed lines are most of the first page's body, and a third of the others'.
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    printed = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
+    answers = [
+        ["ประเมินข้อเสนอหนึ่งเรื่อง"],
+        ["เดินทางจากเชียงใหม่", "พักค้างคืนสองคืน", "ประชุมที่กรุงเทพฯ", "เดินทางกลับวันศุกร์"],
+        ["อ่านรายงานฉบับร่าง", "ให้ความเห็นเป็นหนังสือ", "ตรวจแก้ภาษาอังกฤษ", "ส่งผลทางไปรษณีย์"],
+    ]
+
+    forms: list[list[Line]] = [[Styled(title, y=130), Styled(printed[0], y=250), printed[1], *lines] for lines in answers]
+    pages = scans(*forms)
+
+    assert [title in page for page in pages] == [True, True, True]
+
+
+def test_a_title_in_the_edge_band_of_a_form_filled_in_for_two_people_is_kept() -> None:
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    lines = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
+    names = ["นายสมชาย ใจดี", "นางสาวสมหญิง รักงาน"]
+
+    pages = scans(*([Styled(title, y=75), Styled(lines[0], y=250), Styled(lines[1], y=350), Styled(name, y=450)] for name in names))
+
+    assert pages == [f"{title}\n\n{lines[0]}\n\n{lines[1]}\n\n{name}" for name in names]
+
+
+def test_short_pages_alike_with_nothing_but_lines_near_the_edge_are_not_emptied() -> None:
+    # Such as name cards: no line of a body tells that they are copies of one page.
+    card = [Styled("ผู้ทรงคุณวุฒิประจำโครงการ", y=60), Styled("ฝ่ายประเมินผลงานวิจัย", y=130)]
+
+    assert scans(card, card, card) == ["ผู้ทรงคุณวุฒิประจำโครงการ\n\nฝ่ายประเมินผลงานวิจัย"] * 3
+
+
 def test_numbers_ending_rows_outside_the_bands_that_do_not_follow_the_pages_are_kept() -> None:
     counts = ("25", "40", "13")
     pages = scans(*([body(number), Styled(f"จำนวนผู้เข้าร่วมทั้งหมด {count}", y=735)] for number, count in zip((1, 2, 3), counts)))

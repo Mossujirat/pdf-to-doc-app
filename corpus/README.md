@@ -39,7 +39,7 @@ A reference file holds what a reader sees on the page, written as Markdown:
   - `[ตราประทับ]` for a stamp
   - `[ลายมือ]` for handwriting
 - Write an **incomplete table** (see `GLOSSARY.md`) as its label, `[ตารางอาจไม่สมบูรณ์]`, on a line of its own, then its printed lines one by one. The label is not a placeholder: the table's text is transcribed. A table with no rules at all gets no label; write its rows one per line.
-- Leave out page furniture: headers, footers and page numbers that repeat at the same edge on two or more pages, and rows that are only a page counter. The converter drops them. On a scan, also leave out furniture that is printed a little differently on some page, and lines a little further from the edge that repeat on two other pages or more, one of them next to their own. Leave out furniture set at another height on some page too, near the same edge: a line in type about as large as three other pages or more have it as furniture, and page numbers that follow the pages on three pages in a row.
+- Leave out page furniture: headers, footers and page numbers that repeat at the same edge on two or more pages, and rows that are only a page counter. The converter drops them. On a scan, also leave out furniture that is printed a little differently on some page, and lines a little further from the edge that repeat on two other pages or more, one of them next to their own. Leave out furniture set at another height on some page too, near the same edge: a line in type about as large as three other pages or more have it as furniture, and page numbers that follow the pages on three pages in a row. Keep a line that repeats only on copies of one page, such as the title of a form filled in for several people, and every line of a page that would be left empty.
 - Line breaks and spacing between paragraphs do not matter.
 - Saving with or without a byte order mark makes no difference.
 
@@ -130,7 +130,7 @@ It draws the PDFs with `pdf_builder.py`, using the fonts in `fonts/`.
 - `damaged-scans`: the same twelve Thai contract lines on every page.
 - `damaged-english-scans`: the same ten English contract lines on every page, with amounts, percentages, codes, abbreviations, names and a Roman numeral, where a misread letter or digit changes the meaning.
 
-OCR is expected to get these pages wrong, so they sit outside the quality gate and outside CI. They are there to measure uncertain-text marking with the harness:
+OCR is expected to get these pages wrong, so they sit outside the quality gate and outside CI. One test, marked `ocr`, checks that none of their lines is lost. They are there to measure uncertain-text marking with the harness:
 
 ```sh
 uv run pdf-to-doc-eval corpus/degraded

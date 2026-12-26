@@ -17,6 +17,8 @@ from pdf_to_doc.quality import evaluate, reference_file_name, score_page
 # OCR pages are read with real PaddleOCR. Their gate comes with the OCR baseline
 # (ticket 17); until then, a page this far off means OCR has stopped working.
 OCR_PAGE_MAX_CER = 0.05
+# A damaged scan is read worse, but a page this far off has lost a line or more of its ten or twelve.
+DAMAGED_PAGE_MAX_CER = 0.08
 # The share of the cells of tables on OCR pages that must be in place: 152 of 181 were (ticket 05).
 OCR_CELLS_IN_PLACE = 0.8
 
@@ -150,6 +152,18 @@ def test_no_scan_in_the_corpus_gets_a_placeholder_its_reference_does_not_have(co
             expected = placeholders(reference.read_text(encoding="utf-8-sig")) if reference.exists() else []
             if summary.kind == "ocr":
                 assert placeholders(page) == expected, f"{source.name} page {summary.number}"
+
+
+@pytest.mark.ocr
+@pytest.mark.parametrize("name", ["damaged-scans", "damaged-english-scans"])
+def test_no_line_of_a_damaged_scan_is_lost(name: str) -> None:
+    # Ticket 55: the layout model takes pages 4 and 5 whole for pictures, and both came out empty.
+    markdown = convert((DEGRADED / f"{name}.pdf").read_bytes()).output.decode("utf-8")
+
+    for number, page in enumerate(markdown_page_texts(markdown), start=1):
+        reference = (DEGRADED / name / reference_file_name(number)).read_text(encoding="utf-8-sig")
+        assert len(page.split("\n\n")) == len(reference.split("\n\n")), f"page {number}"
+        assert score_page(page, reference).cer < DAMAGED_PAGE_MAX_CER, f"page {number}"
 
 
 SIGNERS = ("ผู้ให้ทุน", "ผู้รับทุน", "พยาน")
