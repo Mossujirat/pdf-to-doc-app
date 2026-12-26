@@ -39,7 +39,7 @@ class Durations:
 class Counts:
     conversions: Counter[str] = field(default_factory=Counter)  # by how they ended
     pages: Counter[str] = field(default_factory=Counter)  # of finished conversions, by kind
-    refusals: Counter[str] = field(default_factory=Counter)  # of uploads, and by the sandbox, by kind
+    refusals: Counter[str] = field(default_factory=Counter)  # by the web app and by the sandbox, by kind
     bot_check_failures: Counter[str] = field(default_factory=Counter)  # by why
     run_times: Durations = field(default_factory=Durations)  # from leaving the queue to ending
     queue_waits: Durations = field(default_factory=Durations)
@@ -68,7 +68,8 @@ class Statistics:
             counts.pages.update(kinds)
 
     def refused(self, kind: str) -> None:
-        """An upload refused, or a source file the sandbox refused. It is logged too, by its kind."""
+        """A request the web app refused, or a source file the sandbox refused. It is logged too, by
+        its kind, which must hold nothing the request sent."""
         _log.info("refused: %s", kind)
         for counts in self._counts():
             counts.refusals[kind] += 1

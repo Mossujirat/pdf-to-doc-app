@@ -71,6 +71,20 @@ def test_the_log_holds_nothing_of_the_document_its_name_the_address_or_the_link(
         assert line in log
 
 
+def test_a_request_from_elsewhere_is_logged_by_its_kind_without_its_address_or_origin(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG), browser(FakeSandbox(), address=ADDRESS) as client:
+        client.post("/a-path-of-its-own?and=a-query", headers={"origin": "https://attacker.example"})
+        client.post("/conversions/a-link-of-its-own/delete", headers={"origin": "null"})
+
+    log = app_log(caplog)
+    assert "refused: other address: another site" in log
+    assert "refused: cancel or delete: null origin" in log
+    for secret in ["a-path-of-its-own", "a-query", "a-link-of-its-own", "attacker.example", ADDRESS]:
+        assert secret not in log
+
+
 def test_an_unexpected_error_is_logged_by_its_type_and_route_alone(caplog: pytest.LogCaptureFixture) -> None:
     app = create_app(FakeSandbox())
 
