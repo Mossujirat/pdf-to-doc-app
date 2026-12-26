@@ -119,8 +119,8 @@ KNOWN_LIMITATIONS = (
         ("converter-engine/issues/34-diagonal-text-on-scans.md",),
     ),
     KnownLimitation(
-        'คำไทยในหน้าสแกนที่อ่านผิดแต่บังเอิญเป็นคำที่มีจริง เช่น "ที" แทน "ที่" ไม่มีสีเหลืองบอก',
-        ("converter-engine/issues/35-thai-misreads-that-are-real-words.md",),
+        "คำไทยในหน้าสแกนที่อ่านผิดแต่บังเอิญเป็นคำที่มีจริง และยังเข้ากับคำข้างๆ อาจไม่มีสีเหลืองบอก",
+        ("converter-engine/issues/54-misreads-that-leave-no-trace.md",),
     ),
     KnownLimitation(
         "ตัวเลขในหน้าสแกนที่อ่านผิดเป็นตัวเลขอื่นแต่ยังดูเป็นตัวเลขปกติ เช่น จำนวนเงินที่หลักเกินแต่จุลภาคยังอยู่ถูกที่"

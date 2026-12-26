@@ -5,3 +5,4 @@
 *.png binary
 *.ttf binary
 *.docx binary
+*.npz binary

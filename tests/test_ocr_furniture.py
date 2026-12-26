@@ -59,7 +59,7 @@ def test_a_header_read_differently_on_only_two_pages_is_kept() -> None:
 
     assert pages == [
         f"สัญญาเลขที่ T-002 ฉบับแก้ไขครั้งที่หนึ่ง\n\n{BODIES[0]}",
-        f"สัญญาเลขที T-<mark>OO2</mark> ฉบับแก้ไขครั้งที่หนึ่ง\n\n{BODIES[1]}",
+        f"สัญญา<mark>เลขที</mark> T-<mark>OO2</mark> ฉบับแก้ไขครั้งที่หนึ่ง\n\n{BODIES[1]}",
     ]
 
 

@@ -3,11 +3,12 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from statistics import median
 
+from pdf_to_doc.look_alikes import misread_abbreviations
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
     Block,
@@ -275,18 +276,29 @@ def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
     levels = _heading_levels(
         [group for groups, _ in text_pages for group in groups], _body_size([page for _, page in text_pages])
     )
+    misread = misread_abbreviations(text for page in pages for text in _texts(page))
     return [
-        _in_reading_order(groups, page, levels if page.kind == "text" else {})
+        _in_reading_order(groups, page, levels if page.kind == "text" else {}, misread)
         for groups, page in zip(groups_by_page, pages)
     ]
 
 
-def _in_reading_order(groups: list[list[Row]], page: PageRows, levels: dict[float, int]) -> tuple[Block, ...]:
+def _texts(page: PageRows) -> Iterator[str]:
+    """The text of each printed line of the page, in tables and out of them."""
+    yield from (row.text for row in page.rows)
+    yield from (line.text for table in page.tables for row in table.rows for cell in row for line in cell.lines)
+    yield from (row.text for table in page.incomplete_tables for row in table.rows)
+
+
+def _in_reading_order(
+    groups: list[list[Row]], page: PageRows, levels: dict[float, int], misread: Set[str]
+) -> tuple[Block, ...]:
     """The page's blocks, with each image placed before the first text that starts below it, and
-    each table, incomplete ones too, in the text of its own column (see `_table_place`)."""
-    placed: list[tuple[int, float, Block]] = [(_table_place(table, groups), table.top, _table(table)) for table in page.tables]
+    each table, incomplete ones too, in the text of its own column (see `_table_place`). `misread`
+    holds the document's abbreviations that are uncertain text."""
+    placed: list[tuple[int, float, Block]] = [(_table_place(table, groups), table.top, _table(table, misread)) for table in page.tables]
     placed += [
-        (_table_place(table, groups), table.top, _incomplete_table(table)) for table in page.incomplete_tables
+        (_table_place(table, groups), table.top, _incomplete_table(table, misread)) for table in page.incomplete_tables
     ]
     placed += [
         (_place(image.top, groups), image.top, placeholder)
@@ -298,7 +310,7 @@ def _in_reading_order(groups: list[list[Row]], page: PageRows, levels: dict[floa
     for index, group in enumerate(groups):
         while placed and placed[0][0] <= index:
             blocks.append(placed.pop(0)[2])
-        blocks.append(_block(group, levels))
+        blocks.append(_block(group, levels, misread))
     blocks.extend(block for *_, block in placed)
     return tuple(blocks)
 
@@ -385,22 +397,22 @@ def next_to(image: PlacedImage, row: Row, reach: float = 1.0) -> bool:
     return across and down
 
 
-def _table(placed: PlacedTable) -> Table:
+def _table(placed: PlacedTable, misread: Set[str]) -> Table:
     """The table as a reader takes it: items stacked in a row's cells that line up across them
     are sub-rows, and each cell's printed lines are joined into its items. What OCR read in a
     cell can be uncertain, as in a paragraph."""
-    return Table(rows=tuple(tuple(_table_cell(cell) for cell in row) for row in _with_sub_rows(placed.rows)))
+    return Table(rows=tuple(tuple(_table_cell(cell, misread) for cell in row) for row in _with_sub_rows(placed.rows)))
 
 
-def _incomplete_table(placed: PlacedIncompleteTable) -> IncompleteTable:
+def _incomplete_table(placed: PlacedIncompleteTable, misread: Set[str]) -> IncompleteTable:
     """The incomplete table as a reader takes it: each printed line a paragraph of its own."""
     texts = [(repair(row.text), row) for row in placed.rows]
-    return IncompleteTable(rows=tuple(Paragraph(text, _uncertain(text, [row])) for text, row in texts if text))
+    return IncompleteTable(rows=tuple(Paragraph(text, _uncertain(text, [row], misread)) for text, row in texts if text))
 
 
-def _table_cell(cell: RawCell) -> TableCell:
+def _table_cell(cell: RawCell, misread: Set[str]) -> TableCell:
     text = _cell_text(cell)
-    uncertain = uncertain_spans(text, [piece for line in cell.lines for piece in line.pieces])
+    uncertain = uncertain_spans(text, [piece for line in cell.lines for piece in line.pieces], misread)
     return TableCell(text, cell.rowspan, cell.colspan, uncertain)
 
 
@@ -941,7 +953,7 @@ def _body_size(pages: list[PageRows]) -> float:
     return sizes.most_common(1)[0][0] if sizes else 0.0
 
 
-def _block(group: list[Row], levels: dict[float, int]) -> Block:
+def _block(group: list[Row], levels: dict[float, int], misread: Set[str]) -> Block:
     """A heading when short and larger than the body; a list item when it starts with a
     number, letter or bullet; a heading again when short and all bold. A row set out in
     columns is a table row, never a list item or bold heading. Bold headings sit one
@@ -952,17 +964,17 @@ def _block(group: list[Row], levels: dict[float, int]) -> Block:
         return Heading(level=min(levels[group[0].size], DEEPEST_HEADING), text=text)
     if _starts_list_item(text) and not group[0].in_columns:
         item = _BULLET_ITEM.sub("", text)
-        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=_uncertain(item, group))
+        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=_uncertain(item, group, misread))
     if short and all(row.bold and not row.in_columns for row in group):
         return Heading(level=min(max(levels.values(), default=0) + 1, DEEPEST_HEADING), text=text)
-    return Paragraph(text, _uncertain(text, group))
+    return Paragraph(text, _uncertain(text, group, misread))
 
 
-def _uncertain(text: str, group: list[Row]) -> tuple[Span, ...]:
+def _uncertain(text: str, group: list[Row], misread: Set[str]) -> tuple[Span, ...]:
     """The uncertain text of a block made of the group's rows. Only text that OCR read can be uncertain."""
     if not any(row.pieces for row in group):
         return ()
-    return uncertain_spans(text, [piece for row in group for piece in _pieces(row)])
+    return uncertain_spans(text, [piece for row in group for piece in _pieces(row)], misread)
 
 
 def _pieces(row: Row) -> tuple[Piece, ...]:

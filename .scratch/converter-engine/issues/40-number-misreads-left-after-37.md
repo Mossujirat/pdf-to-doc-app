@@ -6,7 +6,9 @@
 
 **Blocked by:** 37
 
-**Status:** needs-triage
+**Status:** ready-for-agent
+
+**Branch:** `fix/misreads-that-look-right`
 
 **Split from:** ticket 37, on 2026-11-03, in triage. The user chose to keep this gap as a known limitation on the what's-new page for good: some misreads leave no trace any check can find, so readers must always check amounts and dates against the original. This ticket stands for that limitation.
 
@@ -23,3 +25,16 @@
 
 - **Per-character confidence:** precise below about 0.3, but on the 110-page contract it adds only 2 marks beyond the rules, both on junk text; any threshold that catches more marks correct amounts and the contract number. The numbers and the labelled sample are in ticket 37's 2026-11-04 comment. Using it means patching PaddleX's decoder, which `uv.lock` pins, and carrying a score per character through the boxes.
 - **A lead from the same run:** a document number's year lost a digit in "ที่ ๑๕๖/๒๕๒" (for ๑๔๖/๒๕๖๒). A rule for the year after "ที่ N/" would catch it.
+
+**2026-12-26, what was measured (grilling)**
+
+A signal this ticket did not name: Thai contracts often write an amount twice, in digits and then in words, as in "235,400.00 บาท (สองแสนสามหมื่นห้าพันสี่ร้อยบาทถ้วน)". On the four samples, 159 pages:
+- **Amounts written twice:** 5. OCR read the digits of all 5 correctly. In one, the original itself disagrees: the digits and the words are different amounts on the page.
+- **A year after a document number that lost a digit:** 1, a real misread.
+
+**2026-12-26, decided with the user**
+
+- **An amount and its words that differ are both marked,** since nothing says which is wrong. The user chose to build it though the samples hold no misread it would catch: it is small, and a wrong amount costs the most.
+- **A year of the wrong length after a document number is marked,** as in "ที่ ๑๕๖/๒๕๒".
+- **Not in this ticket:** totals and VAT in tables, and numbers unlike their column. They go to a new ticket, 54, with what ticket 35 leaves. One known limitation stands for both.
+- **Delivery:** with ticket 35, on its branch.

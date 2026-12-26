@@ -9,8 +9,10 @@ from pythainlp.corpus import thai_wikipedia_titles as pythainlp_titles
 from pythainlp.corpus import thai_words as pythainlp_word_list
 from pythainlp.tokenize import word_tokenize
 
+from pdf_to_doc.look_alikes import words_misread_as
 from pdf_to_doc.model import Span
 from pdf_to_doc.thai import THAI_CONSONANT, THAI_LETTER, repair
+from pdf_to_doc.word_pairs import EDGE, likelihood
 
 _THAI = re.compile(THAI_LETTER)
 _CONSONANT = re.compile(THAI_CONSONANT)
@@ -21,6 +23,17 @@ _THAI_ONLY = re.compile(f"{THAI_LETTER}+")
 _REACH = 3
 _SHORTEST_TITLE = 5
 _LONGEST_ABBREVIATION = 4
+# The most pieces the tokenizer cuts a misread word into that are judged as one word.
+_MOST_PIECES = 3
+# How much likelier a look-alike must be than the word read, beside the words around it, before the
+# word is taken for a misread, as a natural logarithm: about 250 times. On the samples, about 8 in 10
+# of the words this marks are misreads and 1 in 10 are right. At 7, fewer are right, but the misreads
+# lost are more than the right words spared; at 4.5, Thai law text gets a third more marks (ticket 35).
+_OUT_OF_PLACE = 5.5
+# Titles before a person's name, which is not judged by the words around it: "สมใจ" is a name, not
+# "สนใจ" misread. How long the name and the surname may each be, where OCR lost the space after them.
+_TITLES = frozenset({"นาย", "นาง", "นางสาว"})
+_LONGEST_NAME = 20
 # Mai yamok (repeat the word) and paiyannoi (abbreviation) are tokens of their
 # own when they follow a word, and no word list has them.
 NOT_WORDS = f"{chr(0x0E46)}{chr(0x0E2F)}"
@@ -70,10 +83,61 @@ def unknown_word_spans(text: str) -> tuple[Span, ...]:
     unknown = [index for index, token in enumerate(tokens) if _is_thai_word(token.text) and not in_word_list(token.text)]
     known = {joined for index in unknown for joined in _in_a_title(text, tokens, index)}
     return tuple(
-        _with_its_syllables(tokens, index)
+        _around(_with_its_syllables(tokens, index), _whole_misread(tokens, index))
         for index in unknown
         if index not in known and not _written_so_on_purpose(text, tokens, index)
     )
+
+
+def out_of_place_spans(text: str) -> tuple[Span, ...]:
+    """Where the text's Thai words, though the word list holds them, fit the words around them far
+    worse than a word they may be a misread of, such as "ทน" for "ทุน" in "เงินทนวิจัย". A misread
+    may also be cut in two, as "ผกพัน" for "ผูกพัน" is."""
+    tokens = _tokens(text)
+    names = _in_names(tokens)
+    spans = []
+    for first in range(len(tokens)):
+        for last in range(first, min(first + _MOST_PIECES, len(tokens))):
+            if last in names or not _is_thai_word(tokens[last].text):
+                break
+            if _out_of_place(tokens, first, last):
+                spans.append((tokens[first].start, tokens[last].end))
+    return tuple(spans)
+
+
+def _out_of_place(tokens: list["_Token"], first: int, last: int) -> bool:
+    read = [token.text for token in tokens[first : last + 1]]
+    # A letter alone lists an item, as "(ก)" does, or stands for a name; it is not "ก็" misread.
+    meant = words_misread_as("".join(read)) if tokens[last].end - tokens[first].start > 1 else ()
+    if not meant:
+        return False
+    before, after = _neighbour(tokens, first - 1), _neighbour(tokens, last + 1)
+    as_read = likelihood([before, *read, after])
+    return any(likelihood([before, word, after]) - as_read >= _OUT_OF_PLACE for word in meant)
+
+
+def _in_names(tokens: list["_Token"]) -> set[int]:
+    """The tokens of people's names: after a title, the run of Thai words that is the name, and the
+    one after a space that is the surname."""
+    inside: set[int] = set()
+    for title, token in enumerate(tokens):
+        if token.text not in _TITLES:
+            continue
+        index = title + 1
+        for _ in range(2):
+            while index < len(tokens) and tokens[index].text.isspace():
+                index += 1
+            start = tokens[index].start if index < len(tokens) else 0
+            while index < len(tokens) and _THAI_ONLY.fullmatch(tokens[index].text):
+                if tokens[index].start - start < _LONGEST_NAME:
+                    inside.add(index)
+                index += 1
+    return inside
+
+
+def _neighbour(tokens: list["_Token"], index: int) -> str:
+    """The Thai word at `index`, or the edge of the run of Thai words, where there is none."""
+    return tokens[index].text if 0 <= index < len(tokens) and _is_thai_word(tokens[index].text) else EDGE
 
 
 class _Token(NamedTuple):
@@ -146,6 +210,33 @@ def _with_its_syllables(tokens: list[_Token], index: int) -> Span:
     if index + 1 < len(tokens) and _a_syllable_of_a_word(tokens[index + 1].text):
         end = tokens[index + 1].end
     return start, end
+
+
+def _whole_misread(tokens: list[_Token], index: int) -> Span:
+    """Where the misread word that an unknown token is a piece of stands: the longest stretch
+    around it that a look-alike letter or a lost mark makes a word, as "กุ" + "ณ" + "ภาพ" makes
+    "คุณภาพ". Only the token itself, when there is none. Common words stand apart, as in "ผู้อืน"."""
+    first = last = index
+    while first > 0 and index - first < _MOST_PIECES - 1 and _may_be_a_piece(tokens[first - 1].text):
+        first -= 1
+    while last + 1 < len(tokens) and last - index < _MOST_PIECES - 1 and _may_be_a_piece(tokens[last + 1].text):
+        last += 1
+    stretches = [
+        (tokens[start].start, tokens[end].end)
+        for start in range(first, index + 1)
+        for end in range(index, last + 1)
+        if end - start < _MOST_PIECES and words_misread_as("".join(token.text for token in tokens[start : end + 1]))
+    ]
+    return max(stretches, key=lambda stretch: stretch[1] - stretch[0], default=(tokens[index].start, tokens[index].end))
+
+
+def _may_be_a_piece(token: str) -> bool:
+    return _THAI_ONLY.fullmatch(token) is not None and token not in pythainlp_common_words()
+
+
+def _around(one: Span, other: Span) -> Span:
+    """The span that covers both."""
+    return min(one[0], other[0]), max(one[1], other[1])
 
 
 def _a_syllable_of_a_word(token: str) -> bool:

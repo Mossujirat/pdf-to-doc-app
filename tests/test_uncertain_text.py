@@ -30,6 +30,37 @@ def test_short_common_words_beside_a_misread_are_not_marked_with_it() -> None:
     assert markdown_pages(result) == ["ย้ายไปที่<mark>อืน</mark>จะดีกว่า"]
 
 
+def test_a_misread_that_is_a_word_itself_is_marked_where_it_does_not_fit() -> None:
+    # "เงินทุน" lost a vowel and "วันที่" a tone mark. "เงิน", "ทน" and "ที" are words too.
+    result = convert(scan(), ocr=FakeEngine(["โครงการนี้ใช้เงินทนวิจัยนับจากวันทีลงนาม"]))
+
+    assert markdown_pages(result) == ["โครงการนี้ใช้<mark>เงินทน</mark>วิจัยนับจาก<mark>วันที</mark>ลงนาม"]
+
+
+def test_the_same_words_where_they_fit_are_not_marked() -> None:
+    line = "วัสดุนี้ทนความร้อนได้ดี และต้องส่งรายงานทีละฉบับ"
+
+    result = convert(scan(), ocr=FakeEngine([line]))
+
+    assert markdown_pages(result) == [line]
+
+
+def test_a_misread_cut_into_pieces_is_marked_whole_when_a_look_alike_letter_makes_it_a_word() -> None:
+    # "รับผิดชอบ" read with ซ for ช: of its pieces "รับผิด", "ซอ" and "บ", the word list lacks only "บ".
+    result = convert(scan(), ocr=FakeEngine(["ผู้รับทุนต้องรับผิดซอบต่อความเสียหาย"]))
+
+    assert markdown_pages(result) == ["ผู้รับทุนต้อง<mark>รับผิดซอบ</mark>ต่อความเสียหาย"]
+
+
+def test_a_persons_name_is_not_taken_for_a_misread_of_a_common_word() -> None:
+    # "สมใจ" is a name, though "สนใจ" (interested) is the commoner word; after the name, words count again.
+    line = "ลงนามโดยนางสาวสมใจ ดีมาก"
+
+    result = convert(scan(), ocr=FakeEngine([f"{line} นับจากวันทีลงนาม"]))
+
+    assert markdown_pages(result) == [f"{line} นับจาก<mark>วันที</mark>ลงนาม"]
+
+
 def test_a_transliterated_word_the_segmenter_cuts_up_is_not_marked() -> None:
     # The word list lacks "ฟอร์มัล"; joined to "ดีไฮด์", it is a Thai Wikipedia title.
     line = "กาวไม่ปล่อยสารฟอร์มัลดีไฮด์"
@@ -62,6 +93,23 @@ def test_an_abbreviation_with_full_stops_is_not_marked() -> None:
     assert markdown_pages(result) == [line]
 
 
+def test_an_abbreviation_one_look_alike_letter_from_the_documents_usual_one_is_marked() -> None:
+    usual = "บพข. ให้ทุนวิจัย"
+    result = convert(scan(), ocr=FakeEngine([f"{n}. {usual}" for n in range(1, 6)] + ["6. บพย. ให้ทุนวิจัย"]))
+
+    (page,) = markdown_pages(result)
+    assert page.count("<mark>") == 1
+    assert "<mark>บพย</mark>. ให้ทุนวิจัย" in page
+
+
+def test_an_abbreviation_is_not_marked_for_one_seen_about_as_often() -> None:
+    lines = [f"{n}. บพข. ให้ทุนวิจัย" for n in range(1, 6)] + [f"{n}. บพค. ให้ทุนวิจัย" for n in range(6, 8)]
+
+    result = convert(scan(), ocr=FakeEngine(lines))
+
+    assert "<mark>" not in result.output.decode("utf-8")
+
+
 def test_a_list_letter_joined_to_the_word_before_it_is_not_marked() -> None:
     # OCR lost the space between "ทั้งสิ้น" and the list letter "ข.".
     line = "งบประมาณทั้งสิ้นข.ส่วนที่บริหาร"
@@ -81,7 +129,7 @@ def test_na_standing_alone_is_not_marked_but_inside_a_misread_word_is() -> None:
     # "คุณภาพ" misread as "กุณภาพ" leaves "ณ" as a piece of its own.
     result = convert(scan(), ocr=FakeEngine(["ทำขึ้น ณ วันที่ 21 ตุลาคม ระบบบริหารกุณภาพ"]))
 
-    assert markdown_pages(result) == ["ทำขึ้น ณ วันที่ 21 ตุลาคม ระบบบริหาร<mark>กุณ</mark>ภาพ"]
+    assert markdown_pages(result) == ["ทำขึ้น ณ วันที่ 21 ตุลาคม ระบบบริหาร<mark>กุณภาพ</mark>"]
 
 
 def test_neighbouring_uncertain_words_are_marked_as_one() -> None:
@@ -192,6 +240,13 @@ def test_an_english_word_read_with_a_thai_look_alike_letter_is_marked() -> None:
     assert markdown_pages(result) == ["ส่งรายงานเป็นไฟล์ PDF ผ่านระบบ <mark>Teamร</mark> และ <mark>Z๐om</mark>"]
 
 
+def test_an_english_word_joined_to_thai_consonants_read_in_place_of_its_own_is_marked() -> None:
+    # "E-mail" read as "E-ทล", and "Version" as "Verรอน".
+    result = convert(scan(), ocr=FakeEngine(["ส่งทาง E-ทล หรือดู Verรอน ล่าสุด"]))
+
+    assert markdown_pages(result) == ["ส่งทาง <mark>E-ทล</mark> หรือดู <mark>Verรอน</mark> ล่าสุด"]
+
+
 def test_a_number_that_mixes_thai_and_arabic_digits_is_marked() -> None:
     # The engine read the Thai digit ๕ as 5; the year is written in Arabic digits on purpose.
     result = convert(scan(), ocr=FakeEngine(["ลงวันที่ ๑5 มกราคม 2567 ชำระ ๒๕,๐๐๐ บาท"]))
@@ -248,7 +303,7 @@ def test_dates_that_can_be_are_not_marked() -> None:
 
 
 def test_thai_text_joined_to_an_english_name_on_purpose_is_not_marked() -> None:
-    line = "ลงนามโดยบริษัทABC จำกัด"
+    line = "ลงนามโดยบริษัทABC จำกัด ตามแบบของABC บนไม้MDF"
 
     result = convert(scan(), ocr=FakeEngine([line]))
 

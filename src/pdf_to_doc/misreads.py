@@ -29,6 +29,15 @@ _LOOK_ALIKE_SMALL = frozenset("cosuvwxzkpl")
 _O_FOR_OF = re.compile(r"(?<=[A-Z])o(?=[A-Z])")
 # Runs of Latin letters, and of Thai letters, marks and digits.
 _SCRIPT_RUN = re.compile(rf"[A-Za-z]+|(?:{THAI_LETTER}|{THAI_DIGIT})+")
+# Thai consonants the Thai recogniser reads in place of Latin letters: ร for s, ท and ก for n, น for
+# u, อ for o, ล for a, ฐ and ย for g, พ for w. Two or three of them joined to a Latin word are its own
+# letters misread, as in "Verรอน" or "E-ทล". Thai words joined to one on purpose, such as "ของABC" or
+# "ไม้MDF", nearly always hold another letter.
+_LATIN_READ_AS_THAI = "[รทกนอลฐยพ]{2,3}"
+_LATIN_WORD_PART_THAI = re.compile(
+    rf"[A-Za-z]+-?{_LATIN_READ_AS_THAI}(?!{THAI_LETTER}|{THAI_DIGIT})[A-Za-z]*"
+    rf"|(?<!{THAI_LETTER})(?<!{THAI_DIGIT}){_LATIN_READ_AS_THAI}[A-Za-z]+"
+)
 # Each month's names, full in Thai and English, and abbreviated in Thai, with the most days it has.
 _MONTHS = (
     ("มกราคม", "January", "ม.ค.", 31),
@@ -78,13 +87,15 @@ def misread_spans(text: str) -> tuple[Span, ...]:
         for match in _LATIN_WORD.finditer(text)
         if _l_read_for_i(match.group()) or _small_letter_among_capitals(match.group())
     ]
+    words += [match.span() for match in _LATIN_WORD_PART_THAI.finditer(text)]
     return tuple(sorted(numbers + words + _thai_letters_in_latin_words(text)))
 
 
 def _thai_letters_in_latin_words(text: str) -> list[Span]:
     """Latin words that hold a single Thai letter or digit, or are joined to one, such as "Teamร":
     the Thai recogniser reads s as ร, n as ท, u as น and o as Thai zero. Thai text joined to a
-    Latin word on purpose, such as "บริษัทABC", is longer than one letter."""
+    Latin word on purpose, such as "บริษัทABC", is longer than one letter; `_LATIN_WORD_PART_THAI`
+    finds the misreads of two or three."""
     runs = list(_SCRIPT_RUN.finditer(text))
     spans = []
     for before, run, after in zip([None, *runs], runs, [*runs[1:], None]):
