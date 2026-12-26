@@ -159,12 +159,7 @@ scripts/deploy.sh staging --stop      # stop staging
 - It refuses a commit behind what production runs. A rollback is a revert on `main`, deployed like any change. The revert takes the release it undoes off the what's-new page.
 - It warns, and goes on, when the files the server uses differ from what production runs but `releases.py` does not: a reminder to write the release, which a hotfix may need none of.
 
-**Before production, read the counters and the web app's log,** if anything in them is still to be explained. The deploy replaces the container, and both are lost with it:
-
-```bash
-ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc exec -T web pdf-to-doc-statistics'
-ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs -t web'    # each line with its time
-```
+**Before production, read the counters and the web app's log.** The deploy replaces the container, and both are lost with it. Section 5 has the commands; add `-t` to the one for the logs, for the time of each line.
 
 **Running conversions:** a deploy recreates the launcher, which cancels the conversions running. Their pages say that they ended, and nothing of them is left.
 - **Sandboxes left behind:** the new launcher removes any sandbox of its environment as it starts.

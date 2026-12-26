@@ -75,6 +75,8 @@ def test_conversions_are_counted_by_how_they_ended_with_their_pages_refusals_and
         pytest.param("POST", "/conversions/unknown/delete", "cancel or delete", id="a delete"),
         pytest.param("POST", "/", "other address", id="the home page"),
         pytest.param("POST", "/xmlrpc.php", "other address", id="a page the site does not have"),
+        pytest.param("POST", "/conversions%3Fx", "other address", id="no upload, by a question mark in its path"),
+        pytest.param("POST", "/conversions/a/delete%23x", "other address", id="no delete, by a hash in its path"),
         pytest.param("PUT", "/conversions", "other address", id="no upload, by its method"),
         pytest.param("OPTIONS", "/", "other address", id="a question about the site"),
     ],

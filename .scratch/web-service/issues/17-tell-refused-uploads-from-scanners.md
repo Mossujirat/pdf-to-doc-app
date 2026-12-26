@@ -64,3 +64,12 @@ Edge, posting a form from a page with `Referrer-Policy: same-origin`, names the 
 - **Checked by breaking the code on purpose,** in 6 ways; each fails at least one test.
 - **Checks:** 885 passed and 1 skipped, and mypy is clean. The real-OCR tests were not run: nothing of the converter changed.
 - **Visitors see no difference,** so it needs no entry on the what's-new page. It answers the question only once it is deployed.
+
+**2026-12-26, after code review (two axes)**
+
+- **Spec found a real fault, fixed:** a POST to `/conversions%3Fx` was counted as an upload, though no route takes it. `request.url.path` ends at a `?` or `#` inside the path. The path is now read as the routes match it, and tests of such an upload and such a delete fail without the fix.
+- **Standards, fixed:**
+  - the kinds are `Literal` types, as the bot check's verdicts are;
+  - the deploy guide points to the commands in its section 5 instead of repeating one, and the step has no condition.
+- **Left, a judgement call:** `_asked_for` repeats the paths of the three POST routes. A route added or renamed later would count as `other address` until it is added there. Three short paths do not earn shared constants yet.
+- **Checks after the fixes:** the web app's tests, 223 passed, and mypy is clean. The rest of the suite was not run again: only the web app changed since.

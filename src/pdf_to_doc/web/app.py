@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import get_args
+from typing import Literal, get_args
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -128,7 +128,8 @@ def create_app(
         error is logged by its type and its route alone: its message could quote a conversion,
         and the address holds the conversion's link."""
         if request.method not in ("GET", "HEAD") and not from_this_site(request):
-            response: Response = refuse(f"{_asked_for(request)}: {_named_origin(request)}", pages.from_another_site(), 403)
+            kind = f"{_asked_for(request)}: {_named_origin(request)}"
+            response: Response = refuse(kind, pages.from_another_site(), 403)
         else:
             try:
                 response = await call_next(request)
@@ -266,9 +267,9 @@ def create_app(
     return app
 
 
-def _asked_for(request: Request) -> str:
+def _asked_for(request: Request) -> Literal["upload", "cancel or delete", "other address"]:
     """What a request that changes something asked for, by kind: never the address itself."""
-    path = request.url.path
+    path = request.scope["path"]  # as the routes match it: `request.url.path` ends at a "?" or "#" in it
     if request.method == "POST" and path == "/conversions":
         return "upload"
     if request.method == "POST" and _CANCEL_OR_DELETE.fullmatch(path):
@@ -276,7 +277,7 @@ def _asked_for(request: Request) -> str:
     return "other address"  # nothing the site's pages send: most often a scanner
 
 
-def _named_origin(request: Request) -> str:
+def _named_origin(request: Request) -> Literal["no origin", "null origin", "another site"]:
     """What a request from elsewhere named as its origin, by kind: never the origin itself."""
     match request.headers.get("origin"):
         case None:
