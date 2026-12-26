@@ -208,12 +208,12 @@ def test_ocr_pages_are_measured_with_their_engine_but_the_limits_cover_text_page
 
 
 def test_uncertain_text_on_ocr_pages_is_counted_and_errors_left_unmarked_are_reported(tmp_path: Path) -> None:
-    # Two misreads: "เคือน" is not a word and gets marked; "ทาก" for "หาก" is a word and does not.
+    # Two misreads: "เคือน" is not a word and gets marked; a day read as another leaves no trace.
     source = pdf(Scan(["สแกน"], dpi=50))
-    add_document(tmp_path / "corpus", "scan", source, {1: "ส่งรายงานทุกหกเดือน หากล่าช้าต้องแจ้ง"})
+    add_document(tmp_path / "corpus", "scan", source, {1: "ส่งรายงานทุกหกเดือน ภายใน 15 วัน"})
     json_path = tmp_path / "report.json"
 
-    main([str(tmp_path / "corpus"), "--json", str(json_path)], ocr=FakeEngine(["ส่งรายงานทุกหกเคือน ทากล่าช้าต้องแจ้ง"]))
+    main([str(tmp_path / "corpus"), "--json", str(json_path)], ocr=FakeEngine(["ส่งรายงานทุกหกเคือน ภายใน 16 วัน"]))
 
     report = json.loads(json_path.read_text(encoding="utf-8"))
     [page] = report["pages"]

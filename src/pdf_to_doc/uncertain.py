@@ -1,12 +1,13 @@
 """Uncertain text: what OCR read that the converter cannot confirm reads as the page does."""
 
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 
+from pdf_to_doc.look_alikes import ABBREVIATION
 from pdf_to_doc.misreads import misread_spans
 from pdf_to_doc.model import Span
 from pdf_to_doc.thai import repair
-from pdf_to_doc.words import unknown_word_spans
+from pdf_to_doc.words import out_of_place_spans, unknown_word_spans
 
 # An OCR engine's confidence in a box below which all of the box is uncertain.
 # PaddleOCR scores a whole line, and one misread mark barely moves the score:
@@ -26,14 +27,22 @@ class Piece:
     confidence: float | None = None  # None for text from the text layer
 
 
-def uncertain_spans(text: str, pieces: Sequence[Piece]) -> tuple[Span, ...]:
+def uncertain_spans(
+    text: str, pieces: Sequence[Piece], misread_abbreviations: Set[str] = frozenset()
+) -> tuple[Span, ...]:
     """Where a block's text is uncertain, neighbours made one stretch. `pieces` are what
     the text was joined from, in reading order. Only what OCR read can be uncertain:
     - a box read with low confidence, all of it
-    - in any other box, Thai words the word list does not hold, which a misread mark or letter usually leaves,
-      and words and numbers shaped like a misread, such as letters among a number's digits
+    - in any other box:
+      - Thai words the word list does not hold, which a misread mark or letter usually leaves
+      - Thai words it does hold that fit the words around them far worse than a look-alike would
+      - words and numbers shaped like a misread, such as letters among a number's digits
+      - `misread_abbreviations`, found over the whole document
     """
-    doubtful = unknown_word_spans(text) + misread_spans(text)
+    if all(piece.confidence is None for piece in pieces):
+        return ()  # judging the words takes time, and tables from the text layer can hold many
+    doubtful = unknown_word_spans(text) + out_of_place_spans(text) + misread_spans(text)
+    doubtful += tuple(m.span() for m in ABBREVIATION.finditer(text) if m.group() in misread_abbreviations)
     spans: list[Span] = []
     for piece, (start, end) in zip(pieces, _places(text, pieces)):
         if piece.confidence is None:
