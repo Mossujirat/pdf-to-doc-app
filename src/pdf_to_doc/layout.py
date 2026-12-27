@@ -292,13 +292,8 @@ def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
 def _texts(page: PageRows) -> Iterator[str]:
     """The text of each printed line of the page, in tables and out of them."""
     yield from (row.text for row in page.rows)
-    yield from (line.text for line in _lines_in_cells(page))
+    yield from (line.text for table in page.tables for row in table.rows for cell in row for line in cell.lines)
     yield from (row.text for table in page.incomplete_tables for row in table.rows)
-
-
-def _lines_in_cells(page: PageRows) -> Iterator[CellLine]:
-    """Each printed line in the cells of the page's tables."""
-    return (line for table in page.tables for row in table.rows for cell in row for line in cell.lines)
 
 
 def _in_reading_order(
@@ -582,8 +577,8 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     of only one page is kept, unless the whole row is a page counter. So is an
     image near the edge of only one page, and a row with no page number that repeats
     only on copies of its page, such as a form's title (see `_copies`). A page that would be left
-    with nothing at all keeps its rows, but for what OCR read in such pictures: a blank page's header
-    is better kept than a page's text lost.
+    with nothing that says anything keeps its rows, but for page numbers and what OCR read in such
+    pictures: a blank page's header is better kept than a page's text lost.
 
     Pictures found in scans, such as initials at the foot of each page, go with what OCR read in
     them (see `_read_in_furniture`), unless they reach too far into the page (see `_image_edge`).
@@ -628,13 +623,17 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
             ),
             images=tuple(image for image in page.images if image not in page_furniture),
         )
-        without.append(replace(left, rows=tuple(row for _, row, _ in printed)) if _emptied(left) else left)
+        if _emptied(left):
+            left = replace(left, rows=tuple(row for _, row, _ in printed if not _is_page_number(row)))
+        without.append(left)
     return without
 
 
 def _emptied(page: PageRows) -> bool:
-    """Whether a page is left with nothing to show. A kept page still shows its image."""
-    return page.kind != "kept" and not (page.rows or page.tables or page.incomplete_tables or page.images)
+    """Whether a page is left with nothing that says anything, as with only a rule read as a row of
+    dashes. A kept page still shows its image."""
+    says_something = any(char.isalnum() for row in page.rows for char in row.text)
+    return page.kind != "kept" and not (says_something or page.tables or page.incomplete_tables or page.images)
 
 
 def _read_in_furniture(row: Row, own: list[PlacedImage], everywhere: list[PlacedImage]) -> bool:
@@ -719,6 +718,11 @@ class _Reading:
     offset: int | None = None
     trailing: bool = False  # the page number is a number at the end of the row
 
+    @property
+    def has_page_counter(self) -> bool:
+        """Whether its page number is sure to be one, and no number that ends a line of content."""
+        return self.offset is not None and not self.trailing
+
 
 def _furniture_read_alike(pages: list[PageRows], copies: Copies) -> set[tuple[int, int]]:
     """The rows on OCR pages, as (page index, row index), that are page furniture by what OCR read:
@@ -730,7 +734,8 @@ def _furniture_read_alike(pages: list[PageRows], copies: Copies) -> set[tuple[in
     In the edge band, a row that says the same as on one other page will do. A row that is only
     alike, or further in, or with a page number found only at the end of the row, must repeat on
     `_FURTHER_IN_PAGES` pages, one of them next to its own: two lines of a body a word apart can be
-    as alike as a letterhead OCR misread. Copies of one page do not count for each other (see `_copies`).
+    as alike as a letterhead OCR misread. Copies of one page do not count for each other (see `_copies`),
+    but for a row with a page counter: a number that only ends a row can be each person's on a form.
 
     Furniture at another height on some page is found too, near the same edge: a row alike what
     `_ANOTHER_HEIGHT_PAGES` other pages have as furniture (see `_at_another_height`), and page
@@ -748,13 +753,20 @@ def _furniture_read_alike(pages: list[PageRows], copies: Copies) -> set[tuple[in
             alike = [other for other in near if other.page != reading.page and _alike(reading, other)]
             same = {other.page for other in alike if other.text == reading.text}
             pages_alike = {other.page for other in alike}
-            if reading.in_band and not reading.trailing and _enough_non_copies(reading.page, same, 1, copies):
+            next_to_it = pages_alike & {reading.page - 1, reading.page + 1}
+            if reading.in_band and not reading.trailing and _repeats_on(reading, same, 1, copies):
                 found.add((reading.page, reading.row))
-            elif _enough_non_copies(
-                reading.page, pages_alike & {reading.page - 1, reading.page + 1}, 1, copies
-            ) and _enough_non_copies(reading.page, pages_alike, _FURTHER_IN_PAGES - 1, copies):
+            elif _repeats_on(reading, next_to_it, 1, copies) and _repeats_on(reading, pages_alike, _FURTHER_IN_PAGES - 1, copies):
                 found.add((reading.page, reading.row))
     return found | _at_another_height(readings, found, copies) | _page_numbers_in_a_row(readings)
+
+
+def _repeats_on(reading: _Reading, others: set[int], enough: int, copies: Copies) -> bool:
+    """Whether at least `enough` of the `others` count for the reading: copies of its page do only
+    for a page counter."""
+    if reading.has_page_counter:
+        return len(others) >= enough
+    return _enough_non_copies(reading.page, others, enough, copies)
 
 
 def _at_another_height(
@@ -764,7 +776,7 @@ def _at_another_height(
     any height within the reach, `found` being that furniture, and set in type about as large (see
     `_SAME_ROW_SIZE`): a title in large type that later pages carry as a small header stays. A page
     number counts too: one set lower on a page goes when other pages have the same page numbers as
-    furniture. Copies of one page do not count for each other.
+    furniture. Copies of one page count for each other only as in `_repeats_on`.
 
     The furniture is grouped by what it says, so that each row is compared with each saying once,
     and with the median height of its boxes, which one page's box read taller does not move."""
@@ -787,7 +799,7 @@ def _at_another_height(
             for other in furniture
             if other.page != reading.page
         }
-        if _enough_non_copies(reading.page, pages_alike, _ANOTHER_HEIGHT_PAGES, copies):
+        if _repeats_on(reading, pages_alike, _ANOTHER_HEIGHT_PAGES, copies):
             at_another_height.add((reading.page, reading.row))
     return at_another_height
 
@@ -854,30 +866,71 @@ def _copies(pages: list[PageRows]) -> Copies:
     each of several people or a page scanned twice: they share half the lines of either's body or more,
     as one person's answers can be longer than another's; or half of both, when one has fewer than
     `_ENOUGH_LINES`. What repeats on copies is their content. Pages that share a line or two, as a
-    signatory's name, are none. Between two OCR pages, lines OCR read alike are shared too (see `_alike_texts`): on the
-    corpus's damaged scans, copies of one page had as few as 2 lines in 10 the same.
+    signatory's name, are none. Between two OCR pages, lines OCR read alike are shared too (see
+    `_shared_lines`): on the corpus's damaged scans, copies of one page had as few as 2 lines in 10 the same.
 
-    Each pair is compared once, and only as far as it takes to tell."""
+    Each pair is compared once at most. Pages that share half of both bodies are put in one group, whose
+    pages are all copies of each other, so that a batch of one form is not compared pair by pair."""
     body_lines = cache(lambda index: _body_lines(pages[index]))
+    letters = _Letters()
+    groups = list(range(len(pages)))  # the group each page is in
 
     @cache
     def compared(page: int, other: int) -> bool:
+        if groups[page] == groups[other]:
+            return True
         fewer, more = sorted((body_lines(page), body_lines(other)), key=len)
-        needed = max(1, (len(fewer if len(fewer) >= _ENOUGH_LINES else more) + 1) // 2)
-        shared = len(fewer & more)
-        if shared >= needed or len(fewer) < needed or not (pages[page].kind == pages[other].kind == "ocr"):
-            return shared >= needed
-        unlike = 0
-        for line in fewer - more:
-            if any(_alike_texts(line, candidate) for candidate in more):
-                shared += 1
-            else:
-                unlike += 1
-            if shared >= needed or len(fewer) - unlike < needed:
-                break
+        half_of_both = max(1, (len(more) + 1) // 2)
+        needed = max(1, (len(fewer) + 1) // 2) if len(fewer) >= _ENOUGH_LINES else half_of_both
+        ocr = pages[page].kind == pages[other].kind == "ocr"
+        shared = _shared_lines(fewer, more, needed, half_of_both, letters if ocr else None)
+        if shared >= half_of_both and len(fewer) >= _ENOUGH_LINES:
+            joined, left = groups[page], groups[other]
+            groups[:] = [joined if group == left else group for group in groups]
         return shared >= needed
 
     return lambda page, other: compared(min(page, other), max(page, other))
+
+
+class _Letters:
+    """The letters of the lines of one document, kept so that how many two lines have in common is counted
+    fast: most lines compared are nothing alike, and `SequenceMatcher` takes hundreds of times as long to tell."""
+
+    def __init__(self) -> None:
+        self._bits: dict[tuple[str, int], int] = {}  # a bit for the first "a" of a line, one for its second, and so on
+        self._lines: dict[str, int] = {}
+
+    def may_be_alike(self, text: str, other: str) -> bool:
+        """Whether the texts have enough letters in common to be alike (see `_ALIKE`), in any order."""
+        in_common = (self._of(text) & self._of(other)).bit_count()
+        return 2 * in_common >= _ALIKE * (len(text) + len(other))
+
+    def _of(self, text: str) -> int:
+        if text not in self._lines:
+            seen: Counter[str] = Counter()
+            line = 0
+            for char in text:
+                seen[char] += 1
+                line |= 1 << self._bits.setdefault((char, seen[char]), len(self._bits))
+            self._lines[text] = line
+        return self._lines[text]
+
+
+def _shared_lines(fewer: tuple[str, ...], more: tuple[str, ...], needed: int, wanted: int, letters: _Letters | None) -> int:
+    """How many lines of `fewer` are in `more`: the same or, given the document's `letters`, as OCR may
+    read one line two ways (see `_alike_texts`). Counted up to `wanted`, or until fewer than `needed`
+    can be found."""
+    same = set(fewer) & set(more)
+    shared, left = len(same), len(fewer) - len(same)
+    if letters is None:
+        return shared
+    for line in fewer:
+        if shared >= wanted or shared + left < needed:
+            break
+        if line not in same:
+            shared += any(letters.may_be_alike(line, other) and _alike_texts(line, other) for other in more)
+            left -= 1
+    return shared
 
 
 def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies) -> bool:
@@ -889,18 +942,34 @@ def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies)
     return sum(1 for _ in islice(non_copies, enough)) >= enough
 
 
-def _body_lines(page: PageRows) -> set[str]:
-    """What OCR is sure of in the page's rows away from its edges (see `_OCR_EDGE_REACH`), and the
-    printed lines of its tables, as a form is often set in one, each at least `_ALIKE_LENGTH`
-    characters long, so that a word that repeats, such as a label, is not taken for a copied line."""
-    lines = (
-        _sure_text(row)
-        for row in page.rows
-        if row.y0 > _OCR_EDGE_REACH * page.height and row.y1 < (1 - _OCR_EDGE_REACH) * page.height
+def _body_lines(page: PageRows) -> tuple[str, ...]:
+    """What tells the page from others, each line once: what OCR is sure of in its rows, each at least
+    `_ALIKE_LENGTH` characters long, so that a word that repeats, such as a label, is not taken for a
+    copied line; and the lines of its tables, as a form is often set in one, however short, as amounts
+    are what tells the pages of a long table apart. Lines near the page's edges (see `_OCR_EDGE_REACH`)
+    are left out, as a header can be set in a table too, and so is the first row of a table: its column
+    headings, which repeat on each page the table runs over."""
+    top, bottom = _OCR_EDGE_REACH * page.height, (1 - _OCR_EDGE_REACH) * page.height
+    rows = (_sure_text(row) for row in page.rows if row.y0 > top and row.y1 < bottom)
+    in_cells = (
+        " ".join(line.text.split())
+        for table in page.tables
+        for row in _under_headings(table.rows)
+        for cell in row
+        for line in cell.lines
+        if top < line.centre < bottom
     )
-    in_cells = (" ".join(line.text.split()) for line in _lines_in_cells(page))
-    in_incomplete_tables = (_sure_text(row) for table in page.incomplete_tables for row in table.rows)
-    return {line for line in (*lines, *in_cells, *in_incomplete_tables) if len(line) >= _ALIKE_LENGTH}
+    in_incomplete_tables = (
+        _sure_text(row) for table in page.incomplete_tables for row in _under_headings(table.rows) if row.y0 > top and row.y1 < bottom
+    )
+    long_rows = (text for text in rows if len(text) >= _ALIKE_LENGTH)
+    in_tables = (text for text in (*in_cells, *in_incomplete_tables) if any(char.isalnum() for char in text))
+    return tuple(dict.fromkeys((*long_rows, *in_tables)))
+
+
+def _under_headings[TableRow](rows: tuple[TableRow, ...]) -> tuple[TableRow, ...]:
+    """A table's rows but the first, or its only one."""
+    return rows[1:] or rows
 
 
 def _sure_text(row: Row) -> str:
@@ -926,6 +995,11 @@ def _alike_texts(text: str, other: str) -> bool:
         return False
     matcher = SequenceMatcher(None, text, other, autojunk=False)
     return matcher.real_quick_ratio() >= _ALIKE and matcher.quick_ratio() >= _ALIKE and matcher.ratio() >= _ALIKE
+
+
+def _is_page_number(row: Row) -> bool:
+    """A row that says nothing but a page number, with a word for "page" or without."""
+    return _is_counter_only(row) or bool(_BARE_PAGE_NUMBER.fullmatch(" ".join(row.text.split())))
 
 
 def _is_counter_only(row: Row) -> bool:

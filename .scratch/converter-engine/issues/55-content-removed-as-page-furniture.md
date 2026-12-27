@@ -63,3 +63,16 @@ On `fix/content-removed-as-page-furniture`. All of it is in `layout.py`: `_image
 **Found in review:** a first version asked for half of both bodies from every pair. A form whose answers differ in length then lost a title that main kept. It has a test now.
 
 **Still lost:** the title of a form whose printed lines are less than half of every copy's body.
+
+### 2026-12-27: reviewed on PR #39
+
+`/code-review` and `/scrutinize` found six faults, each shown by a reproduction against main. All are fixed, each with a test that failed before.
+
+- **Pages of a long table were told as copies,** and kept their header and footer: the column headings on each page were the only lines long enough to count. Now a table's first row does not count and its other lines do, however short.
+- **A header set in a table** told pages as copies too. Lines near the edges no longer count, in tables as out of them.
+- **A blank page's number came back** with its header. Only the header does now.
+- **A page left with only a row of dashes** did not count as emptied, on main as well. It does now.
+- **Rows with a page counter** above the band stayed on copies, against the spec. Now copies count for them. A row that only ends in a number stays on copies: it can be each person's number on a form.
+- **Many copies of one form were slow:** 80 pages took 29 s, as every pair of pages was compared line by line. Now pages that share half of both bodies are put in one group, and lines with too few letters in common are passed over fast. 150 pages took 0.4 s, and 6 s in the slowest case tried, forms with answers of different lengths misread differently.
+
+**Measured again on the samples,** read with OCR anew: the same rows removed as on main on all 159 pages. Furniture removal takes as long as on main, 1.2 s on the 110-page contract.

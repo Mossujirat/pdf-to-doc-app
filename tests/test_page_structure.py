@@ -74,6 +74,51 @@ def test_a_title_near_the_top_of_a_form_set_in_a_table_is_kept() -> None:
     assert [page.split("\n\n")[0] for page in pages] == [title, title]
 
 
+def test_the_header_and_footer_around_a_table_that_runs_over_pages_are_removed() -> None:
+    # Found in review: the column headings on each page, the only long text there, told the pages as
+    # copies. The last page has a single row left, so that the headings are half of its cells.
+    headings = ("รายการค่าใช้จ่าย", "จำนวนเงินที่ขอ", "จำนวนเงินที่อนุมัติ")
+    header, footer = "รายงานงบประมาณประจำปี", "เอกสารควบคุม ห้ามทำสำเนา"
+
+    def page(number: int, count: int) -> list[Line]:
+        rows = [(f"{number}.{row}", f"{number}{row}0,000", f"{number}{row}5,000") for row in range(1, count + 1)]
+        return [Styled(header, y=TOP_EDGE), Grid(rows=(headings, *rows), widths=(150, 150, 150), y=200), Styled(footer, y=BOTTOM_EDGE)]
+
+    pages = markdown_pages(page(1, 8), page(2, 8), page(3, 1))
+
+    assert [(headings[0] in text, header in text, footer in text) for text in pages] == [(True, False, False)] * 3
+
+
+def test_a_footer_under_pages_whose_header_is_set_in_a_table_is_removed() -> None:
+    # Found in review: the lines of the header's table, more than the body's, told the pages as copies.
+    letterhead = Grid(rows=(("บริษัทตัวอย่าง จำกัด", "ระเบียบปฏิบัติงาน"), ("รหัสเอกสาร QP-001", "แก้ไขครั้งที่ 02")), widths=(200, 200), y=50)
+    footer = "เอกสารควบคุม ห้ามทำสำเนา"
+    bodies = ("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", "ผู้รับทุนต้องส่งรายงาน", "คณะกรรมการตรวจรับงาน")
+
+    printed: list[list[Line]] = [[letterhead, Styled(body, y=400), Styled(footer, y=BOTTOM_EDGE)] for body in bodies]
+    pages = markdown_pages(*printed)
+
+    assert [(body in text, footer in text) for body, text in zip(bodies, pages)] == [(True, False)] * 3
+
+
+def test_a_page_number_alone_on_a_page_is_removed() -> None:
+    # Found in review: a page with nothing else on it is blank, and its number is no content.
+    header = Styled("สัญญาเลขที่ T-001 ฉบับลงนาม", size=14, y=TOP_EDGE)
+
+    def number(text: str) -> Styled:
+        return Styled(text, size=14, y=BOTTOM_EDGE)
+
+    pages = markdown_pages(
+        [header, Styled("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", y=300), number("1")],
+        [header, Styled("ผู้รับทุนต้องส่งรายงาน", y=300), number("2")],
+        [header, number("3")],
+        [number("หน้าที่ 4/5")],
+        [number("5")],
+    )
+
+    assert pages == ["ผู้ให้ทุนจะจ่ายเงินเป็นงวด", "ผู้รับทุนต้องส่งรายงาน", header.text, "", ""]
+
+
 def test_a_header_on_copies_and_on_other_pages_too_is_removed_from_all() -> None:
     # A page scanned or printed twice in a longer document: the header repeats on pages that are no copies.
     header = Styled("สัญญาเลขที่ T-001 ฉบับลงนาม", size=14, y=TOP_EDGE)

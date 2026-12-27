@@ -2,6 +2,7 @@
 on each page, or that sit a little further from the edge than the band, are removed; content that
 repeats is kept."""
 
+import time
 from collections.abc import Sequence
 
 from fake_ocr import Boxed, FakeEngine, Line, Unsure
@@ -9,6 +10,8 @@ from markdown_reader import page_texts
 from pdf_builder import FONT_SIZE, Scan, Styled, pdf
 
 from pdf_to_doc import convert
+from pdf_to_doc.layout import PageRows, Row, remove_page_furniture
+from pdf_to_doc.uncertain import Piece
 
 BODY_TOP = 300  # the baseline of each page's body, well inside the edge bands
 BODIES = [
@@ -219,6 +222,67 @@ def test_short_pages_alike_with_nothing_but_lines_near_the_edge_are_not_emptied(
     card = [Styled("ผู้ทรงคุณวุฒิประจำโครงการ", y=60), Styled("ฝ่ายประเมินผลงานวิจัย", y=130)]
 
     assert scans(card, card, card) == ["ผู้ทรงคุณวุฒิประจำโครงการ\n\nฝ่ายประเมินผลงานวิจัย"] * 3
+
+
+def test_short_pages_alike_left_with_only_a_row_of_dashes_keep_their_lines() -> None:
+    # Found in review: a rule OCR read as dashes stayed, so the page did not count as emptied.
+    lines = ["ผู้ทรงคุณวุฒิประจำโครงการ", "ฝ่ายประเมินผลงานวิจัย"]
+    card = [Styled(lines[0], y=60), Styled(lines[1], y=130), Styled("-----", y=400)]
+
+    pages = scans(card, card, card)
+
+    assert [[line in page for line in lines] for page in pages] == [[True, True]] * 3
+
+
+def test_a_footer_with_a_page_counter_is_removed_from_copies_of_one_page_too() -> None:
+    # Found in review: above the band, a row numbered with the pages is furniture on copies as well.
+    lines = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
+
+    pages = scans(
+        *([Styled(lines[0], y=250), Styled(lines[1], y=350), Styled(f"แบบรายงาน หน้าที่ {number}", y=735)] for number in (1, 2, 3))
+    )
+
+    assert pages == ["\n\n".join(lines)] * 3
+
+
+def test_a_line_that_ends_in_each_persons_number_on_copies_of_one_page_is_kept() -> None:
+    # The numbers follow the pages, but with no word for "page" before them they can be content.
+    lines = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
+
+    pages = scans(
+        *([Styled(f"ผู้ประเมินคนที่ {number}", y=130), Styled(lines[0], y=250), Styled(lines[1], y=350)] for number in (1, 2, 3))
+    )
+
+    assert pages == ["\n\n".join([f"ผู้ประเมินคนที่ {number}", *lines]) for number in (1, 2, 3)]
+
+
+def test_many_copies_of_one_page_misread_differently_are_told_apart_quickly() -> None:
+    # Found in review: with every pair of pages compared line by line, 80 pages took about 30 seconds.
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    printed = [f"ข้อ {number} {BODIES[number % 5]}และ{BODIES[(number + 2) % 5]}" for number in range(1, 21)]
+
+    def misread(line: str, page: int) -> str:
+        """The line with one of its letters read as another, a different one on each page."""
+        at = 6 + page % (len(line) - 6)
+        return f"{line[:at]}{'กขคง'[page % 4]}{line[at + 1:]}"
+
+    copies = [
+        PageRows(
+            tuple(
+                Row(text, 60, y, 400, y + 14, 14, pieces=(Piece(text, 0.99),), box_height=14)
+                for text, y in [(title, 40), *((misread(line, page), 180 + 22 * at) for at, line in enumerate(printed))]
+            ),
+            width=595,
+            height=842,
+            kind="ocr",
+        )
+        for page in range(80)
+    ]
+    started = time.perf_counter()
+    pages = remove_page_furniture(copies)
+
+    assert time.perf_counter() - started < 5
+    assert all(page.rows[0].text == title for page in pages)
 
 
 def test_numbers_ending_rows_outside_the_bands_that_do_not_follow_the_pages_are_kept() -> None:
