@@ -56,3 +56,5 @@ Ticket 55 keeps a row that repeats only on copies of one page. Its second review
 - **A table with few rows a page and values that repeat,** such as scores from 1 to 5: with 3 to 5 rows a page, the header and footer stay on every page; with 10 they go. Leaving short cells out of the comparison removes them, but then a form in a table with short labels, such as "ชื่อ" and "วันที่", loses its title. Content comes first, so it was left.
 - **A long table with two rows of column headings** whose last page has one row of data: the header and footer stay on that page.
 - **A narrow strip down the whole page,** such as a binding's shadow, should the layout model take it for a picture: it gets a placeholder on every page, as a picture in a scan taller than 20% of the page is no furniture, however narrow.
+
+The known limitation's wording changed in the release of 29 December: it covers text pages and the header of a form filled in several times in one file as well.
