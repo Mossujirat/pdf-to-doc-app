@@ -3,7 +3,7 @@
 import pymupdf
 import pytest
 from markdown_reader import page_texts
-from pdf_builder import FONT_SIZE, LEFT, SARABUN, Grid, Line, Spaced, Styled, pdf
+from pdf_builder import FONT_SIZE, LEFT, SARABUN, Cell, Grid, Line, Spaced, Styled, pdf
 
 from pdf_to_doc import convert
 
@@ -72,6 +72,65 @@ def test_a_title_near_the_top_of_a_form_set_in_a_table_is_kept() -> None:
     pages = markdown_pages(form("นายสมชาย ใจดี"), form("นางสาวสมหญิง รักงาน"))
 
     assert [page.split("\n\n")[0] for page in pages] == [title, title]
+
+
+def test_a_form_in_a_table_with_a_label_merged_down_its_side_keeps_its_title() -> None:
+    # Found in review: the label, beside a cell over two columns, looks like column headings several rows
+    # deep, and one copy's table is twice as long, as a long table's pages can be.
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+
+    def form(name: str, amount: str, *more: tuple[str, ...]) -> list[Line]:
+        side = (Cell("ผู้รับเงิน", rowspan=4), Cell("ขอรับรองว่าได้รับเงินจริง", colspan=2))
+        printed = (("บัตร", "แนบแล้ว"), ("บัญชี", "แนบไว้"), ("ใบเสร็จ", "ไม่มี"))
+        rows: tuple[tuple[Cell | str, ...], ...] = (side, *printed, (name, amount, "บาท"), *more)
+        return [Styled(title, y=75), Grid(rows=rows, widths=(100, 120, 120), y=250)]
+
+    more = [(f"งวด {number}", f"{number}20", "โอน") for number in range(2, 7)]
+    pages = markdown_pages(form("สมชาย", "500"), form("สมหญิง", "750", *more))
+
+    assert [page.split("\n\n")[0] for page in pages] == [title, title]
+
+
+def test_the_header_of_a_contract_signed_at_the_same_place_on_every_page_is_removed() -> None:
+    # Found in review: three rows to sign on, at the same height, told the pages as copies of one form.
+    header = "สัญญาเลขที่ T-001 ฉบับลงนาม"
+    signed = [Styled(f"ลงชื่อ {who}", y=560 + 30 * index) for index, who in enumerate(("ผู้ให้ทุน", "ผู้รับทุน", "พยาน"))]
+
+    def page(number: int) -> list[Line]:
+        clauses = [Styled(f"ผู้รับทุนต้องส่งรายงานงวดที่ {number}{row} ให้ผู้ให้ทุน", y=180 + 40 * row) for row in range(8)]
+        return [Styled(header, y=TOP_EDGE), *clauses, *signed]
+
+    pages = markdown_pages(page(1), page(2), page(3))
+
+    assert [header in text for text in pages] == [False] * 3
+
+
+def test_the_header_of_short_pages_with_three_people_to_sign_side_by_side_is_removed() -> None:
+    # Found in review: the three cells of one row counted as three printed lines of a form.
+    header = "สัญญาเลขที่ T-001 ฉบับลงนาม"
+    signing = Grid(rows=(("ลงนาม", "", ""), ("ลงชื่อผู้ให้ทุน", "ลงชื่อผู้รับทุน", "ลงชื่อพยาน")), widths=(140, 140, 140), y=540)
+
+    def page(number: int) -> list[Line]:
+        clauses = [Styled(f"ผู้รับทุนต้องส่งรายงานงวดที่ {number}{row} ให้ผู้ให้ทุน", y=220 + 40 * row) for row in range(4)]
+        return [Styled(header, y=TOP_EDGE), *clauses, signing]
+
+    pages = markdown_pages(page(1), page(2), page(3))
+
+    assert [header in text for text in pages] == [False] * 3
+
+
+def test_the_header_over_a_long_table_whose_values_repeat_in_the_same_places_is_removed() -> None:
+    # Found in review: three values at the same height on every page told the pages as copies of one form.
+    header = "รายงานความก้าวหน้าประจำปี"
+    states = ("ดำเนินการแล้วเสร็จ", "อยู่ระหว่างดำเนินการ", "ยังไม่เริ่มดำเนินการ")
+
+    def page(number: int) -> list[Line]:
+        rows = [(f"งานที่ {number}{row}", states[row % 3]) for row in range(1, 10)]
+        return [Styled(header, y=TOP_EDGE), Grid(rows=(("งาน", "สถานะ"), *rows), widths=(120, 200), y=200)]
+
+    pages = markdown_pages(page(1), page(2), page(3))
+
+    assert [header in text for text in pages] == [False] * 3
 
 
 def test_the_header_and_footer_around_a_table_that_runs_over_pages_are_removed() -> None:

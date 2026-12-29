@@ -73,7 +73,7 @@ The machine-readable characters stored in a PDF page, separate from what the pag
 A page whose text layer matches what a reader sees, so its text can be taken from the layer.
 
 **Page furniture**:
-Headers, footers and page numbers that repeat across pages and are not part of the document's content, including an image repeated at the same edge, such as a logo or initials on every page. Outputs leave them out. A line that repeats only because its pages are copies of one page, such as the title of a form filled in for each of several people, is content, and so is a picture that fills a scan.
+Headers, footers and page numbers that repeat across pages and are not part of the document's content, including an image repeated at the same edge, such as a logo or initials on every page. Outputs leave them out. A line that repeats only because its pages are copies of one page, such as the title of a form filled in for each of several people, is content. So is a line that repeats only on pages that say nothing else, such as the name on signed cards. A picture that fills a scan is content too.
 _Avoid_: running header (when meaning all of these)
 
 **OCR page**:

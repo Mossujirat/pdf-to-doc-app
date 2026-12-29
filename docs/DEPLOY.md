@@ -159,7 +159,7 @@ scripts/deploy.sh staging --stop      # stop staging
 - It refuses a commit behind what production runs. A rollback is a revert on `main`, deployed like any change. The revert takes the release it undoes off the what's-new page.
 - It warns, and goes on, when the files the server uses differ from what production runs but `releases.py` does not: a reminder to write the release, which a hotfix may need none of.
 
-**Before production, read the counters and the web app's log.** The deploy replaces the container, and both are lost with it. Section 5 has the commands; add `-t` to the one for the logs, for the time of each line.
+**Before production, read the counters and the web app's log.** The deploy replaces the container, and both are lost with it. Section 5 has the command for the counters. For the whole log, with the time of each line: `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs -t web'`.
 
 **Running conversions:** a deploy recreates the launcher, which cancels the conversions running. Their pages say that they ended, and nothing of them is left.
 - **Sandboxes left behind:** the new launcher removes any sandbox of its environment as it starts.
@@ -189,7 +189,7 @@ It prints the seconds an OCR page takes.
 
 ## 5. Running it
 
-- **Logs:** `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs --tail 100 web launcher'`. They never hold a document's content, a file name, an address or a link.
+- **Logs:** `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc logs --tail 100 web launcher'`, for the last 100 lines of each. They never hold a document's content, a file name, an address or a link.
   - Production's Tailscale container keeps no log at all, and uploads none to Tailscale (`--no-logs-no-support`). Its error lines can hold a visitor's address.
 - **Counters:** `ssh gmt 'cd /srv/pdf-to-doc && docker compose -p pdf-to-doc exec web pdf-to-doc-statistics'`.
   - **Requests that did not come from the site's own pages** are under `refusals`, as what they asked for and the origin they named:

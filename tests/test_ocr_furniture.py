@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from fake_ocr import Boxed, FakeEngine, Line, Unsure
 from markdown_reader import page_texts
-from pdf_builder import FONT_SIZE, Scan, Styled, pdf
+from pdf_builder import FONT_SIZE, Grid, Scan, Styled, laid_out_grid, pdf
 
 from pdf_to_doc import convert
 from pdf_to_doc.layout import PageRows, Row, remove_page_furniture
@@ -207,6 +207,27 @@ def test_copies_of_a_form_with_answers_of_different_lengths_keep_its_title() -> 
     assert [title in page for page in pages] == [True, True, True]
 
 
+PRINTED = ("ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ", "ขอรับรองว่าได้จ่ายเงินไปจริง")
+LONG_ANSWERS = (
+    ("เดินทางจากเชียงใหม่", "พักค้างคืนสองคืน", "ประชุมที่กรุงเทพฯ", "เดินทางกลับวันศุกร์"),
+    ("อ่านรายงานฉบับร่าง", "ให้ความเห็นเป็นหนังสือ", "ตรวจแก้ภาษาอังกฤษ", "ส่งผลทางไปรษณีย์"),
+    ("สัมภาษณ์ผู้รับทุนรายใหม่", "จัดทำแบบประเมินกลาง", "สรุปคะแนนรายโครงการ", "นำเสนอคณะกรรมการ"),
+)
+
+
+def test_a_form_whose_answers_outnumber_its_printed_lines_keeps_its_title() -> None:
+    # Found in review: the printed lines, at the same height on every copy, are 3 of its body's 7.
+    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
+    printed = [Styled(line, y=y) for line, y in zip(PRINTED, (220, 340, 460))]
+
+    def form(answers: Sequence[str]) -> list[Line]:
+        return [Styled(title, y=60), *printed, *(Styled(line, y=520 + 25 * index) for index, line in enumerate(answers))]
+
+    pages = scans(*(form(answers) for answers in LONG_ANSWERS))
+
+    assert [title in page for page in pages] == [True, True, True]
+
+
 def test_a_title_in_the_edge_band_of_a_form_filled_in_for_two_people_is_kept() -> None:
     title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
     lines = ["ได้รับเงินจากผู้ให้ทุนตามรายการดังนี้", "ค่าตอบแทนการประเมินข้อเสนอโครงการ"]
@@ -215,6 +236,30 @@ def test_a_title_in_the_edge_band_of_a_form_filled_in_for_two_people_is_kept() -
     pages = scans(*([Styled(title, y=75), Styled(lines[0], y=250), Styled(lines[1], y=350), Styled(name, y=450)] for name in names))
 
     assert pages == [f"{title}\n\n{lines[0]}\n\n{lines[1]}\n\n{name}" for name in names]
+
+
+def test_a_form_set_in_a_table_keeps_its_title_when_junk_is_read_beside_its_cells() -> None:
+    # Found in review: the junk, different on each copy, made every cell of one copy differ from the others'.
+    title = Styled("ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ", y=60)
+    labels = ("ชื่อ", "วันที่", "ที่อยู่", "จำนวนเงิน")
+
+    def form(name: str, junk: str) -> list[Line]:
+        rows = (("รายการ", "ข้อมูล"), *((label, f"{name} {label}") for label in labels))
+        grid = Grid(rows=rows, widths=(200, 200), y=250)
+        beside = [
+            Boxed(junk, text.x + 110, text.baseline - 1.1 * FONT_SIZE, text.baseline + 0.4 * FONT_SIZE, confidence=0.3)
+            for cell in laid_out_grid(grid, 250).cells[2::2]
+            for text in cell.texts
+        ]
+        return [title, grid, *beside]
+
+    forms = [form("สมชาย", "กขค"), form("สมหญิง", "xyz"), form("ประเสริฐ", "ฟหฟ")]
+    source = pdf(*(Scan([line for line in lines if not isinstance(line, (Boxed, Unsure))], dpi=200) for lines in forms))
+
+    pages = page_texts(convert(source, ocr=FakeEngine(*forms)).output.decode("utf-8"))
+
+    assert ["กขค" in pages[0], "xyz" in pages[1], "ฟหฟ" in pages[2]] == [True] * 3  # the junk is read in the cells
+    assert [title.text in page for page in pages] == [True, True, True]
 
 
 def test_short_pages_alike_with_nothing_but_lines_near_the_edge_are_not_emptied() -> None:

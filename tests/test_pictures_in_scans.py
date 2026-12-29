@@ -557,3 +557,97 @@ def test_the_finder_is_asked_once_a_scan() -> None:
     convert(source, ocr=FakeEngine(SIGNING_PAGE, SIGNING_PAGE), pictures=finder)
 
     assert len(finder.images) == 2
+
+
+# Pages left with nothing but pictures once page furniture is removed
+
+CARD = ("ผู้ทรงคุณวุฒิประจำโครงการ", "ฝ่ายประเมินผลงานวิจัย")
+PHOTO_LABEL = "[รูปภาพ]"  # no row to sign on is near, so a signature is only a picture
+
+
+def card(*above: Line, signed_at: float = 400) -> list[Line]:
+    """A card whose lines all lie near the top edge, with a signature further down."""
+    return [*above, Styled(CARD[0], y=80), Styled(CARD[1], y=130), Picture("signature", 140, 45, y=signed_at)]
+
+
+def test_signed_cards_keep_the_lines_they_repeat_near_the_edge() -> None:
+    # Found in review: the signature counted as something to show, so each card came out as its placeholder alone.
+    pages = scan_markdown(card(), card(signed_at=420), card(signed_at=390))
+
+    assert pages == [f"{CARD[0]}\n\n{CARD[1]}\n\n{PHOTO_LABEL}"] * 3
+
+
+CONTRACT_HEADER = Styled("สัญญาเลขที่ T-001 ฉบับลงนาม", y=50)
+CONTRACT: list[list[Line]] = [[CONTRACT_HEADER, Styled(clause, y=300)] for clause in CLAUSES[:3]]
+
+
+def test_a_contracts_header_goes_from_its_pages_with_only_a_photo() -> None:
+    photos: list[list[Line]] = [[CONTRACT_HEADER, Picture("photo", 300, height, y=200)] for height in (200, 260)]
+
+    pages = scan_markdown(*CONTRACT, *photos)
+
+    assert pages == [*CLAUSES[:3], PHOTO_LABEL, PHOTO_LABEL]
+
+
+@pytest.mark.parametrize(
+    ("y", "readings"),
+    [
+        (130, ["สัญญาเลขที่ T-001 ฉบับลงนาม"] * 3),
+        (50, ["สัญญาเลขที่ T-001 ฉบับลงนาม", "สัญญาเลขที T-001 ฉบับลงนาม", "สัญญาเลขที่ T-001 ฉบบลงนาม"]),
+    ],
+    ids=["further from the edge", "read differently on each page"],
+)
+def test_a_contracts_header_goes_from_its_photo_pages_when_it_takes_several_pages_to_tell(y: float, readings: list[str]) -> None:
+    # Found in review: the photo pages did not count for each other, and the pages of text are too few alone.
+    headers = [Styled(reading, y=y) for reading in readings]
+    contract: list[list[Line]] = [[headers[at % 3], Styled(clause, y=300)] for at, clause in enumerate(CLAUSES[:2])]
+    photos: list[list[Line]] = [[headers[at % 3], Picture("photo", 300, 200 + 30 * at, y=200)] for at in range(4)]
+
+    pages = scan_markdown(*contract, *photos)
+
+    assert pages == [*CLAUSES[:2], *[PHOTO_LABEL] * 4]
+
+
+def test_a_form_keeps_its_title_when_only_a_page_between_shows_two_pages_are_copies() -> None:
+    # The scan read well shares its lines with the page that has a text layer, and OCR misread each of
+    # them on the last scan: those two are copies only through the one between.
+    title = "แบบคำขอรับทุนสนับสนุนการวิจัย"
+    printed = ["ข้าพเจ้าขอรับทุนตามรายการนี้", "หน่วยงานที่สังกัดในปัจจุบัน", "ระยะเวลาที่ขอรับการสนับสนุน", "งบประมาณรวมตลอดโครงการ"]
+    misread = ["ข้าพเจ้าขอรับทุบตามรายการนี้", "หน่วยงานที่สังกัดในปัจจุบน", "ระยะเวลาที่ขอรับการสนับสบุน", "งบประมาณรวมตลอดโครงกาว"]
+
+    def form(lines: list[str]) -> list[Line]:
+        return [Styled(title, y=50), *(Styled(line, y=240 + 60 * at) for at, line in enumerate(lines))]
+
+    scans = [form(printed), form(misread)]
+    source = pdf(form(printed), *(Scan(lines, dpi=100, colour=True) for lines in scans))
+
+    result = convert(source, ocr=FakeEngine(*scans), pictures=FakePictures(*scans))
+
+    assert [title in text for text in page_texts(result.output.decode("utf-8"))] == [True] * 3
+
+
+def test_a_header_misread_on_photo_scans_goes_when_the_other_pages_have_it_in_their_text_layer() -> None:
+    # Found in review: what OCR misread was looked for on the text pages as it stood.
+    contract: list[list[Line]] = [[CONTRACT_HEADER, Styled(clause, y=300)] for clause in CLAUSES[:2]]
+    readings = ["สัญญาเลขที T-001 ฉบับลงนาม", CONTRACT_HEADER.text, "สัญญาเลขที่ T-001 ฉบบลงนาม"]
+    photos: list[list[Line]] = [[Styled(reading, y=50), Picture("photo", 300, 200 + 30 * at, y=200)] for at, reading in enumerate(readings)]
+    source = pdf(*contract, *(Scan(lines, dpi=100, colour=True) for lines in photos))
+
+    result = convert(source, ocr=FakeEngine(*photos), pictures=FakePictures(*photos))
+
+    assert page_texts(result.output.decode("utf-8")) == [*CLAUSES[:2], *[PHOTO_LABEL] * 3]
+
+
+def test_signed_cards_in_a_contract_keep_their_lines_and_lose_its_header() -> None:
+    pages = scan_markdown(*CONTRACT, card(CONTRACT_HEADER), card(CONTRACT_HEADER, signed_at=420), card(CONTRACT_HEADER, signed_at=390))
+
+    assert pages == [*CLAUSES[:3], *[f"{CARD[0]}\n\n{CARD[1]}\n\n{PHOTO_LABEL}"] * 3]
+
+
+def test_a_signed_card_keeps_the_lines_it_shares_with_cards_whose_signature_was_missed() -> None:
+    cards = [card(), card(signed_at=420), card(signed_at=390)]
+    missed = [[line for line in lines if not isinstance(line, Picture)] for lines in cards[1:]]
+
+    pages = scan_markdown(*cards, pictures=FakePictures(cards[0], *missed))
+
+    assert [[line in page for line in CARD] for page in pages] == [[True, True]] * 3
