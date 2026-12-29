@@ -151,4 +151,4 @@ Junk rows read in initials at the foot of the page are ticket 38's.
 
 **2026-12-26, at the release**
 
-The user approved the release's wording, which lists this ticket's fix. The known limitation on page furniture keeps its wording and points to ticket 48. This ticket is closed. It is not deployed yet.
+The user approved the release's wording, which lists this ticket's fix. The known limitation on page furniture keeps its wording and points to ticket 48. This ticket is closed. It was deployed the same day (`3051620`).

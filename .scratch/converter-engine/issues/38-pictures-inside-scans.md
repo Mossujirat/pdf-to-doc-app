@@ -104,4 +104,4 @@ The 10-page scanned Thai contract of ticket 42 was converted on 2026-11-10 with 
 
 **2026-12-26, at the release**
 
-The user approved the release's wording, which lists this ticket's fix. The known limitation on pictures in scans is reworded and points to tickets 51 and 52, not to 47 as planned on 2026-11-13, since 47 is built and goes out in the same release. This ticket is closed. It is not deployed yet.
+The user approved the release's wording, which lists this ticket's fix. The known limitation on pictures in scans is reworded and points to tickets 51 and 52, not to 47 as planned on 2026-11-13, since 47 is built and goes out in the same release. This ticket is closed. It was deployed the same day (`3051620`).
