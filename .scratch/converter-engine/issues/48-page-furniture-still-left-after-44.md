@@ -58,3 +58,9 @@ Ticket 55 keeps a row that repeats only on copies of one page. Its second review
 - **A narrow strip down the whole page,** such as a binding's shadow, should the layout model take it for a picture: it gets a placeholder on every page, as a picture in a scan taller than 20% of the page is no furniture, however narrow.
 
 The known limitation's wording changed in the release of 29 December: it covers text pages and the header of a form filled in several times in one file as well.
+
+**2026-12-29, what ticket 56 takes from here**
+
+- **Ticket 56 takes the table with two rows of column headings,** when a heading of the first row stands over several columns and the last page's table is at most half as long as the other's. Otherwise the header and footer still stay on the last page, and that is left here.
+- **New here:** a long table keeps its header and footer when 3 values of 8 characters or more, each said once a page, lie at the same height on its pages, as ticket 56 then takes the pages for copies of one form. Shown with made-up pages; none was seen on the samples.
+- **The other two stay here,** by the user's decision: the table with few rows a page, as its fix would lose the titles of some forms, and the narrow strip, which only adds a placeholder.

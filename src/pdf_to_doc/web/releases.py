@@ -97,7 +97,7 @@ KNOWN_LIMITATIONS = (
         " เช่น ชื่อแบบฟอร์ม ตรวจกับต้นฉบับก่อนนำไปใช้",
         (
             "converter-engine/issues/46-lines-still-lost-unmarked-on-scans.md",
-            "converter-engine/issues/56-content-still-removed-as-page-furniture.md",
+            "converter-engine/issues/57-form-titles-still-lost-near-the-edge.md",
         ),
     ),
     KnownLimitation(
