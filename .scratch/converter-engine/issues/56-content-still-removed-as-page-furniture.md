@@ -105,3 +105,11 @@ On `fix/form-titles-and-cards-near-the-edge`. All of it is in `layout.py`: `_sai
 - **Random made-up pages:** about 33,500 files, and none lost a line that `main` kept.
 - **The samples were not measured again:** their captured rows were deleted before the first commit. Both changes only tell fewer pages as copies than the version measured, which already removed the same rows as `main`.
 - **Slowest case tried:** 150 copies of a form told only by rule 3, each misread differently, take about 9 s, against 0.2 s on `main`, which lost their titles.
+
+**Second round, the same day,** on the fixes. Two faults that left a header in are fixed, each with a test that failed before:
+- **A header misread on photo scans** came back when the other pages have it in their text layer, as rows were taken as alike only between two OCR pages. Now one of the two is enough.
+- **Three people signing side by side,** in the cells of one row, counted as three printed lines, so short pages kept their header. Rule 3's lines must now lie at 3 heights or more.
+
+**A title lost that `main` keeps,** found by comparing with `main` on wider random pages, which mix scans with pages that have a text layer. `_copies` learns its groups from the pages it is asked about, and ticket 56's code had moved the exact match ahead of the match between OCR pages. So a page was not yet known as a copy when the only link was a page between. The order is back as on `main`, with a test that fails without it. Of 92,444 random files, 1 then lost a line `main` keeps: a header that repeats on all 5 pages. `main` took every row off that page and so gave them all back; now its second row stays, and only the header goes.
+
+Left for later: cards with a stray mark read on one of them (ticket 57), and long tables of unsure amounts (ticket 48). A big batch of one form is slower, but a file has 150 pages at most, which takes about 9 s.

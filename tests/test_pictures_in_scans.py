@@ -608,6 +608,36 @@ def test_a_contracts_header_goes_from_its_photo_pages_when_it_takes_several_page
     assert pages == [*CLAUSES[:2], *[PHOTO_LABEL] * 4]
 
 
+def test_a_form_keeps_its_title_when_only_a_page_between_shows_two_pages_are_copies() -> None:
+    # The scan read well shares its lines with the page that has a text layer, and OCR misread each of
+    # them on the last scan: those two are copies only through the one between.
+    title = "แบบคำขอรับทุนสนับสนุนการวิจัย"
+    printed = ["ข้าพเจ้าขอรับทุนตามรายการนี้", "หน่วยงานที่สังกัดในปัจจุบัน", "ระยะเวลาที่ขอรับการสนับสนุน", "งบประมาณรวมตลอดโครงการ"]
+    misread = ["ข้าพเจ้าขอรับทุบตามรายการนี้", "หน่วยงานที่สังกัดในปัจจุบน", "ระยะเวลาที่ขอรับการสนับสบุน", "งบประมาณรวมตลอดโครงกาว"]
+
+    def form(lines: list[str]) -> list[Line]:
+        return [Styled(title, y=50), *(Styled(line, y=240 + 60 * at) for at, line in enumerate(lines))]
+
+    scans = [form(printed), form(misread)]
+    source = pdf(form(printed), *(Scan(lines, dpi=100, colour=True) for lines in scans))
+
+    result = convert(source, ocr=FakeEngine(*scans), pictures=FakePictures(*scans))
+
+    assert [title in text for text in page_texts(result.output.decode("utf-8"))] == [True] * 3
+
+
+def test_a_header_misread_on_photo_scans_goes_when_the_other_pages_have_it_in_their_text_layer() -> None:
+    # Found in review: what OCR misread was looked for on the text pages as it stood.
+    contract: list[list[Line]] = [[CONTRACT_HEADER, Styled(clause, y=300)] for clause in CLAUSES[:2]]
+    readings = ["สัญญาเลขที T-001 ฉบับลงนาม", CONTRACT_HEADER.text, "สัญญาเลขที่ T-001 ฉบบลงนาม"]
+    photos: list[list[Line]] = [[Styled(reading, y=50), Picture("photo", 300, 200 + 30 * at, y=200)] for at, reading in enumerate(readings)]
+    source = pdf(*contract, *(Scan(lines, dpi=100, colour=True) for lines in photos))
+
+    result = convert(source, ocr=FakeEngine(*photos), pictures=FakePictures(*photos))
+
+    assert page_texts(result.output.decode("utf-8")) == [*CLAUSES[:2], *[PHOTO_LABEL] * 3]
+
+
 def test_signed_cards_in_a_contract_keep_their_lines_and_lose_its_header() -> None:
     pages = scan_markdown(*CONTRACT, card(CONTRACT_HEADER), card(CONTRACT_HEADER, signed_at=420), card(CONTRACT_HEADER, signed_at=390))
 

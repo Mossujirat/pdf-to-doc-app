@@ -637,8 +637,8 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
 def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: set[tuple[int, int]]) -> set[tuple[int, int]]:
     """The rows of `furniture` on the `bare` pages, those left with nothing that says anything, that say
     what no other page says near an edge: they are the content of pages such as signed cards. Rows
-    that end in a page counter are not among them. Two OCR pages say the same when their rows are alike
-    (see `_alike_texts`), whatever number ends them."""
+    that end in a page counter are not among them. Whatever number ends them, two rows say the same when
+    they are the same or, with either read by OCR, alike (see `_alike_texts`)."""
 
     def said(row: Row) -> str:
         return _TRAILING_NUMBER.sub("", _sure_text(row))
@@ -653,7 +653,7 @@ def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: s
 
     def on_another_page(row: Row, ocr: bool) -> bool:
         text = said(row)
-        return any(text == other or (ocr and other_ocr and _alike_texts(text, other)) for other, other_ocr in elsewhere)
+        return any(text == other or ((ocr or other_ocr) and _alike_texts(text, other)) for other, other_ocr in elsewhere)
 
     return {
         (page_index, row_index)
@@ -680,13 +680,16 @@ def _furniture_rows(pages: list[PageRows], copies: Copies) -> set[tuple[int, int
             return bool(others)
         return _enough_non_copies(page_index, others, 1, copies)
 
+    # First, as `copies` learns its groups from the pages it is asked about: OCR pages that are copies of
+    # each other are then known when a row is looked for on a page with a text layer.
+    read_alike = _furniture_read_alike(pages, copies)
     repeated = {
         (page_index, row_index)
         for page_index, (page, page_keys) in enumerate(zip(pages, keys))
         for row_index, (row, key) in enumerate(zip(page.rows, page_keys))
         if key and (_is_counter_only(row) or on_other_pages(row, key, page_index))
     }
-    return repeated | _furniture_read_alike(pages, copies)
+    return repeated | read_alike
 
 
 def _says_nothing(page: PageRows) -> bool:
@@ -1003,7 +1006,8 @@ def _single_lines(lines: PlacedLines) -> PlacedLines:
 
 def _printed_alike(lines: PlacedLines, others: PlacedLines, enough: int, letters: _Letters | None) -> bool:
     """Whether at least `enough` of the `lines` have one of the `others` at the same height that
-    says the same or, given the document's `letters`, is alike (see `_shared_lines`)."""
+    says the same or, given the document's `letters`, is alike (see `_shared_lines`). They must lie at
+    `_PRINTED_LINES` heights or more: three people can sign side by side, on one line."""
 
     def printed_there_too(text: str, middle: float) -> bool:
         return any(
@@ -1012,8 +1016,14 @@ def _printed_alike(lines: PlacedLines, others: PlacedLines, enough: int, letters
             for other, other_middle in others
         )
 
-    found = (line for line in lines if printed_there_too(*line))
-    return len(lines) >= enough and sum(1 for _ in islice(found, enough)) >= enough
+    if len(lines) < enough:
+        return False
+    found = sorted(middle for text, middle in lines if printed_there_too(text, middle))
+    heights: list[float] = []
+    for middle in found:
+        if not heights or middle - heights[-1] >= _SAME_HEIGHT:
+            heights.append(middle)
+    return len(found) >= enough and len(heights) >= _PRINTED_LINES
 
 
 def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies) -> bool:

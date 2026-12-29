@@ -105,6 +105,20 @@ def test_the_header_of_a_contract_signed_at_the_same_place_on_every_page_is_remo
     assert [header in text for text in pages] == [False] * 3
 
 
+def test_the_header_of_short_pages_with_three_people_to_sign_side_by_side_is_removed() -> None:
+    # Found in review: the three cells of one row counted as three printed lines of a form.
+    header = "สัญญาเลขที่ T-001 ฉบับลงนาม"
+    signing = Grid(rows=(("ลงนาม", "", ""), ("ลงชื่อผู้ให้ทุน", "ลงชื่อผู้รับทุน", "ลงชื่อพยาน")), widths=(140, 140, 140), y=540)
+
+    def page(number: int) -> list[Line]:
+        clauses = [Styled(f"ผู้รับทุนต้องส่งรายงานงวดที่ {number}{row} ให้ผู้ให้ทุน", y=220 + 40 * row) for row in range(4)]
+        return [Styled(header, y=TOP_EDGE), *clauses, signing]
+
+    pages = markdown_pages(page(1), page(2), page(3))
+
+    assert [header in text for text in pages] == [False] * 3
+
+
 def test_the_header_over_a_long_table_whose_values_repeat_in_the_same_places_is_removed() -> None:
     # Found in review: three values at the same height on every page told the pages as copies of one form.
     header = "รายงานความก้าวหน้าประจำปี"
