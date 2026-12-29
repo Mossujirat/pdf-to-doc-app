@@ -226,7 +226,8 @@ def test_hidden_text_makes_no_heading_and_a_hidden_header_over_every_scan_is_lef
     title = Styled("ภาคผนวกแนบท้ายสัญญา", size=24, y=150)
     scan = Scan([header, title, *CLAUSES], dpi=50, searchable="over")
 
-    result = keep_images(pdf(["ข้อความของสัญญา"], scan, scan))
+    # The first page is no copy of the scans: a header on nothing but copies of one page is their content.
+    result = keep_images(pdf([header, Styled("ข้อความของสัญญา", y=300)], scan, scan))
 
     kept = "[หน้าสแกน]\n\nภาคผนวกแนบท้ายสัญญา\n\n" + "".join(CLAUSES)
     assert markdown_pages(result) == ["ข้อความของสัญญา", kept, kept]

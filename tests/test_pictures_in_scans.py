@@ -470,6 +470,20 @@ def test_initials_at_the_foot_of_three_scans_leave_no_placeholder_and_no_junk() 
     assert pages == [CLAUSES_READ] * 3
 
 
+def test_scans_where_only_a_header_and_initials_are_read_keep_the_header_alone() -> None:
+    # Found in review: no page is emptied of its text, but what OCR read in initials, however surely, is
+    # none. The body of each scan shows something that OCR reads nothing in, such as handwriting.
+    header = Styled("เอกสารแนบท้ายสัญญาให้ทุน", y=50)
+    read: list[list[Line | Boxed]] = [
+        [header, foot, Boxed(letters, foot.x + 30, 780, 796, confidence=0.99)] for foot, letters in zip(FEET, ["ลค", "กข", "ฉช"])
+    ]
+    source = pdf(*(Scan([header, *BODY, foot], dpi=100, colour=True) for foot in FEET))
+
+    result = convert(source, ocr=FakeEngine(*read), pictures=FakePictures(*read))
+
+    assert page_texts(result.output.decode("utf-8")) == [header.text] * 3
+
+
 def test_junk_left_where_the_finder_missed_one_pages_initials_goes_too() -> None:
     # Seen on a sample contract: the layout model found the initials on seven pages, and not on one,
     # where a letter OCR was unsure of was left at the foot.
@@ -503,6 +517,27 @@ def test_a_signature_at_the_foot_of_one_scan_stays_a_signature() -> None:
     pages = scan_markdown(signed, BODY, BODY)
 
     assert pages == [CLAUSES_READ + "\n\n[ลายเซ็น]\n\n" + SIGNATURE_LINE, CLAUSES_READ, CLAUSES_READ]
+
+
+def test_damaged_scans_each_taken_whole_for_a_picture_keep_their_text() -> None:
+    # Seen on the corpus: the layout model takes a whole grainy scan for one image. Two in a file repeat
+    # at the edge, however different their texts, as initials do, and all their text went with them.
+    payments: list[Line] = [
+        Styled("ผู้ให้ทุนจะจ่ายเงินเป็นงวด", y=160),
+        "ผู้ให้ทุนจะตรวจรับงานภายในสามสิบวัน",
+        "ผู้รับทุนต้องเก็บหลักฐานการจ่ายเงินไว้",
+    ]
+    whole_page = Picture("photo", 590, 835, x=2, y=3)
+
+    pages = scan_markdown(BODY, payments, pictures=FakePictures([whole_page], [whole_page]))
+
+    assert pages == [CLAUSES_READ, "ผู้ให้ทุนจะจ่ายเงินเป็นงวดผู้ให้ทุนจะตรวจรับงานภายในสามสิบวันผู้รับทุนต้องเก็บหลักฐานการจ่ายเงินไว้"]
+
+
+def test_photos_that_fill_scan_after_scan_each_get_a_placeholder() -> None:
+    photo = Picture("photo", 590, 835, x=2, y=3)
+
+    assert scan_markdown([photo], [photo]) == ["[รูปภาพ]", "[รูปภาพ]"]
 
 
 def test_text_pages_initialled_at_the_foot_give_what_they_gave_before() -> None:

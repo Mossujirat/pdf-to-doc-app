@@ -139,7 +139,7 @@ Where the converter cannot confirm that it read text correctly, it marks that te
 **Header and footer removal**
 - Remove lines that repeat in the same position across pages, including stamped header lines on scans.
 - Page counters such as "หน้าที่ x/y" restart in each appendix. They are removed, never used as page numbers.
-- On OCR pages, lines OCR read also match when they say the same past what OCR is unsure of, or read alike, at about the same height, so a header OCR misreads on one page still goes. Lines only alike, lines a little further from the edge than the band, and footers numbered only by a number at their end are removed from each page where they repeat on that page and on two others or more, one of them next to it. Two pages that are copies of one page, sharing half their body's lines or more, do not count for each other. A label repeated on every other page is content and stays (ticket 22).
+- On OCR pages, lines OCR read also match when they say the same past what OCR is unsure of, or read alike, at about the same height, so a header OCR misreads on one page still goes. Lines only alike, lines a little further from the edge than the band, and footers numbered only by a number at their end are removed from each page where they repeat on that page and on two others or more, one of them next to it. Two pages that are copies of one page do not count for each other, on text pages too, but for page counters; a number that only ends a line can be each person's on a form, so on copies that line stays. They share half the lines of either's body or more, or half of both when one has fewer than three, and on OCR pages lines read alike too. Lines in tables count, but for a table's first row, as column headings repeat on each page a table runs over. A page that would be left with nothing that says anything keeps its rows, but for page numbers (ticket 55). A label repeated on every other page is content and stays (ticket 22).
 
 **OCR adapters**
 
@@ -188,7 +188,7 @@ Where the converter cannot confirm that it read text correctly, it marks that te
 **Placeholders** (ticket 09)
 - Images on text pages become placeholders where they sit in reading order. A scan is an image itself, and its pictures are part of it, so it gets none. An OCR page that is not a scan, such as a page a PDF printer drew as shapes, keeps its pictures as images of their own: they become placeholders by the same rules, and are hidden from the page image OCR reads, so that their ink is not read as text (ticket 24). On such a page the signing word beside a signature comes from OCR, so a misread one gives an image placeholder in place of a signature.
 - A round coloured mark is a stamp, wherever it is pressed. A small image on a row to sign on ("ลงชื่อ", "ลายมือชื่อ", "Signature") is a signature. Anything else is an image: the converter does not guess.
-- Not placeholders: images too small to be pictures (rules, bullets), the page behind the text (a scan made searchable, a watermark), and page furniture: images of the same size in about the same place at an edge of two or more pages.
+- Not placeholders: images too small to be pictures (rules, bullets), the page behind the text (a scan made searchable, a watermark), and page furniture: images of the same size in about the same place at an edge of two or more pages. A picture found in a scan that is taller than 20% of the page is never page furniture (ticket 55).
 - An image inside a table cell is placed right after the table.
 - The summary counts placeholders by kind.
 
