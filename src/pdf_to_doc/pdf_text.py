@@ -1,12 +1,15 @@
 """Reads the text layer of PDF pages: printed rows, and ruled tables with their cells."""
 
 from dataclasses import dataclass
+from statistics import median
 from typing import Any
 
 import pymupdf
 
+from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row
 from pdf_to_doc.pdf_images import placed_images
+from pdf_to_doc.row_labels import with_row_labels
 from pdf_to_doc.thai import is_thai
 
 # PyMuPDF's defaults, except that a glyph with no Unicode mapping comes out as
@@ -47,6 +50,15 @@ class _Word:
     chars: tuple[_Char, ...]
 
     @property
+    def text(self) -> str:
+        return "".join(char.text for char in self.chars)
+
+    @property
+    def box(self) -> Box:
+        boxes = [char.box for char in self.chars]
+        return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), self.baseline
+
+    @property
     def start(self) -> float:
         return self.chars[0].box[0]
 
@@ -55,9 +67,8 @@ class _Word:
         return max(char.box[3] for char in self.chars)
 
     def centre_inside(self, box: Box) -> bool:
-        x = (min(char.box[0] for char in self.chars) + max(char.box[2] for char in self.chars)) / 2
-        y = (min(char.box[1] for char in self.chars) + self.baseline) / 2
-        return _inside(x, y, box)
+        x0, y0, x1, y1 = self.box
+        return _inside((x0 + x1) / 2, (y0 + y1) / 2, box)
 
     def starts_inside(self, box: Box) -> bool:
         first = self.chars[0].box
@@ -75,13 +86,23 @@ def text_rows(page: pymupdf.Page) -> PageRows:
     images = placed_images(layout["blocks"])
     lines = [line for block in layout["blocks"] if block["type"] == 0 for line in block["lines"]]
     words = [word for index, line in enumerate(lines) for word in _words(index, line)]
-    taken: set[int] = set()  # positions of words already given to a cell
-    tables = tuple(_place_table(table, words, taken) for table in _ruled_tables(page))
+    outside = tuple(words)
+    grids: list[Grid] = []
+    in_cells: dict[GridCell, list[_Word]] = {}
+    for table in _ruled_tables(page):
+        grid = _grid(table)
+        held, outside = _in_cells(grid, outside)
+        grids.append(grid)
+        in_cells |= held
+    if grids and words:
+        size = median(char.size for word in words for char in word.chars)
+        labelled, in_cells, outside = with_row_labels(grids, in_cells, outside, size)
+        grids = list(labelled)
+    tables = tuple(_placed_table(grid, in_cells) for grid in grids)
     left_by_line: dict[int, list[_Char]] = {}
-    for position, word in enumerate(words):
-        if position not in taken:
-            for char in word.chars:
-                left_by_line.setdefault(char.line, []).append(char)
+    for word in outside:
+        for char in word.chars:
+            left_by_line.setdefault(char.line, []).append(char)
     rows = tuple(
         _row(chars) for _, chars in sorted(left_by_line.items()) if any(not char.text.isspace() for char in chars)
     )
@@ -160,53 +181,51 @@ def _has_rules(page: pymupdf.Page) -> bool:
     return any(item[0] in ("l", "re", "qu") for drawing in page.get_cdrawings() for item in drawing["items"])
 
 
-def _place_table(table: Any, words: list[_Word], taken: set[int]) -> PlacedTable:
-    """The table's cells with their spans, and the words that belong in each.
+def _grid(table: Any) -> Grid:
+    """The table's cells as PyMuPDF found them, each with its row, its column and its spans."""
+    boxes = [box for row in table.rows for box in row.cells if box]
+    column_lines = _grid_lines([box[0] for box in boxes] + [box[2] for box in boxes])
+    row_lines = _grid_lines([box[1] for box in boxes] + [box[3] for box in boxes])
+    cells: list[GridCell] = []
+    covered: set[tuple[int, int]] = set()
+    for row_index, row in enumerate(table.rows):
+        for column_index, box in enumerate(row.cells):
+            if not box or (row_index, column_index) in covered:
+                continue
+            cell = GridCell(
+                tuple(box), row_index, column_index, _span(row_lines, box[1], box[3]), _span(column_lines, box[0], box[2])
+            )
+            covered |= cell.places
+            cells.append(cell)
+    return Grid(tuple(table.bbox), len(table.rows), max(len(row.cells) for row in table.rows), tuple(cells))
+
+
+def _in_cells(grid: Grid, words: tuple[_Word, ...]) -> tuple[dict[GridCell, list[_Word]], tuple[_Word, ...]]:
+    """The words in each cell of the grid, and the words outside it.
 
     Words are assigned whole, never clipped to the cell box: vowels and tone
     marks reach past a tight box, and text can spill over a rule. A word belongs
     to the cell holding its centre, or else to the cell it starts in, as when
-    the last column's text runs past the table's edge. A position with no box of
-    its own and no merged cell over it becomes an empty cell, so the columns
-    stay aligned.
+    the last column's text runs past the table's edge.
     """
-    boxes = [box for row in table.rows for box in row.cells if box]
-    words_in: list[list[_Word]] = [[] for _ in boxes]  # by the box's place in `boxes`
-    for position, word in enumerate(words):
-        if position in taken:
-            continue
-        home = next((index for index, box in enumerate(boxes) if word.centre_inside(box)), None)
-        if home is None:
-            home = next((index for index, box in enumerate(boxes) if word.starts_inside(box)), None)
-        if home is not None:
-            taken.add(position)
-            words_in[home].append(word)
-    column_lines = _grid_lines([box[0] for box in boxes] + [box[2] for box in boxes])
-    row_lines = _grid_lines([box[1] for box in boxes] + [box[3] for box in boxes])
-    covered: set[tuple[int, int]] = set()
-    box_index = -1
-    rows = []
-    for row_index, row in enumerate(table.rows):
-        cells = []
-        for column_index, box in enumerate(row.cells):
-            if box:
-                box_index += 1
-            if (row_index, column_index) in covered:
-                continue
-            if not box:
-                cells.append(RawCell(lines=()))
-                continue
-            rowspan = _span(row_lines, box[1], box[3])
-            colspan = _span(column_lines, box[0], box[2])
-            covered.update(
-                (r, c)
-                for r in range(row_index, row_index + rowspan)
-                for c in range(column_index, column_index + colspan)
-            )
-            cells.append(RawCell(lines=_cell_lines(words_in[box_index]), rowspan=rowspan, colspan=colspan, box=tuple(box)))
-        rows.append(tuple(cells))
-    x0, top, x1, bottom = table.bbox
-    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=tuple(rows))
+    held: dict[GridCell, list[_Word]] = {}
+    outside: list[_Word] = []
+    for word in words:
+        home = next((cell for cell in grid.cells if word.centre_inside(cell.box)), None) or next(
+            (cell for cell in grid.cells if word.starts_inside(cell.box)), None
+        )
+        if home:
+            held.setdefault(home, []).append(word)
+        else:
+            outside.append(word)
+    return held, tuple(outside)
+
+
+def _placed_table(grid: Grid, in_cells: dict[GridCell, list[_Word]]) -> PlacedTable:
+    """The grid as a table on the page, each cell holding its printed lines."""
+    x0, top, x1, bottom = grid.box
+    rows = grid.laid_out(lambda cell: RawCell(_cell_lines(in_cells.get(cell, [])), cell.rowspan, cell.colspan, cell.box))
+    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=rows)
 
 
 def _grid_lines(edges: list[float]) -> list[float]:

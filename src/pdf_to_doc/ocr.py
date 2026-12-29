@@ -35,6 +35,7 @@ from pdf_to_doc.layout import (
 )
 from pdf_to_doc.markers import lost_marker
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, ink_marks, ring_in_colour
+from pdf_to_doc.row_labels import with_row_labels
 from pdf_to_doc.thai import UPPER_MARK
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
 from pdf_to_doc.words import unknown_words, word_starts
@@ -427,10 +428,10 @@ def _ocr_page(
                 incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
             else:
                 whole.append(grid)
-        grids = tuple(whole)
         for part_rules in rules.parts:
             taken, outside = _part_ruled(part_rules, outside, unit, reach)
             incomplete.append(taken)
+        grids, in_cells, outside = with_row_labels(whole, in_cells, outside, unit / _BOX_HEIGHT_PER_FONT_SIZE)
         pixels = _pixels(image)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
@@ -710,29 +711,15 @@ def _incomplete_table(lines: list[list[TextBox]], scale: float, size: float) -> 
 
 
 def _table(grid: Grid, lines_in_cells: dict[GridCell, list[list[TextBox]]], scale: float, size: float) -> PlacedTable:
-    """The grid as a table on the page, in points, each cell holding its printed lines. A place
-    in the grid that no cell covers is an empty cell, so the columns stay aligned."""
-    starts = {(cell.row, cell.column): cell for cell in grid.cells}
-    covered = {
-        (cell.row + down, cell.column + across)
-        for cell in grid.cells
-        for down in range(cell.rowspan)
-        for across in range(cell.colspan)
-    }
-    rows = []
-    for row in range(grid.rows):
-        cells = []
-        for column in range(grid.columns):
-            if (row, column) in starts:
-                cell = starts[(row, column)]
-                lines = tuple(_cell_line(line, scale, size) for line in lines_in_cells.get(cell, []))
-                x0, y0, x1, y1 = (edge * scale for edge in cell.box)
-                cells.append(RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1)))
-            elif (row, column) not in covered:
-                cells.append(RawCell(lines=()))
-        rows.append(tuple(cells))
+    """The grid as a table on the page, in points, each cell holding its printed lines."""
+
+    def raw(cell: GridCell) -> RawCell:
+        lines = tuple(_cell_line(line, scale, size) for line in lines_in_cells.get(cell, []))
+        x0, y0, x1, y1 = (edge * scale for edge in cell.box)
+        return RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1))
+
     x0, top, x1, bottom = (edge * scale for edge in grid.box)
-    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=tuple(rows))
+    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=grid.laid_out(raw))
 
 
 def _cell_line(line: list[TextBox], scale: float, size: float) -> CellLine:

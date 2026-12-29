@@ -104,6 +104,10 @@ _Avoid_: text block, side-by-side text
 An image placed on a page among its text, such as a photo, a chart, a signature or a stamp, or such a thing inside a scan: initials, a signature or a stamp put on the paper, or a logo printed on it. It becomes a placeholder unless images are kept.
 _Avoid_: figure
 
+**Row label**:
+Text set outside a table's rules, level with one of its rows, that names the row, such as an item's name beside its amounts on a budget sheet that rules only the numbers. It belongs to the table, as its first column. A paragraph that happens to run beside a table is not one.
+_Avoid_: side text, row header
+
 **Check box**:
 A small printed square beside a choice on a form or in a table, which a person ticks or crosses to make that choice. Outputs show whether it is ticked, before the text it qualifies; a tick the converter cannot confirm is uncertain text.
 _Avoid_: tick box, checkbox (as one word)
