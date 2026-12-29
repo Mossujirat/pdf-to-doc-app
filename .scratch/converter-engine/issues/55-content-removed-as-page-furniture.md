@@ -76,3 +76,7 @@ On `fix/content-removed-as-page-furniture`. All of it is in `layout.py`: `_image
 - **Many copies of one form were slow:** 80 pages took 29 s, as every pair of pages was compared line by line. Now pages that share half of both bodies are put in one group, and lines with too few letters in common are passed over fast. 150 pages took 0.4 s, and 6 s in the slowest case tried, forms with answers of different lengths misread differently.
 
 **Measured again on the samples,** read with OCR anew: the same rows removed as on main on all 159 pages. Furniture removal takes as long as on main, 1.2 s on the 110-page contract.
+
+### 2026-12-29: merged
+
+A second review of the fixes found nothing that main kept and this loses. What is left went to ticket 56, content still lost, and ticket 48, page furniture still kept. Merged as PR #39 (`2152592`).

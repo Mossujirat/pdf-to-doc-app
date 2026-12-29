@@ -49,3 +49,10 @@ They waste AI tokens, and a line left at the top of a page can join the paragrap
 - **Why:** the user puts the file's content first. What is left is mostly extra text, not lost text, and the looser match tried for ticket 44 lost content on 2 pages.
 - **The known limitation** on page furniture points here from the next release, with its wording kept.
 - **Take it up again** when a real file shows leftover furniture getting in the way of reading.
+
+**2026-12-29, what ticket 55 leaves**
+
+Ticket 55 keeps a row that repeats only on copies of one page. Its second review on PR #39 found pages taken for copies that are none, each shown by a reproduction with made-up pages. None was seen on the samples.
+- **A table with few rows a page and values that repeat,** such as scores from 1 to 5: with 3 to 5 rows a page, the header and footer stay on every page; with 10 they go. Leaving short cells out of the comparison removes them, but then a form in a table with short labels, such as "ชื่อ" and "วันที่", loses its title. Content comes first, so it was left.
+- **A long table with two rows of column headings** whose last page has one row of data: the header and footer stay on that page.
+- **A narrow strip down the whole page,** such as a binding's shadow, should the layout model take it for a picture: it gets a placeholder on every page, as a picture in a scan taller than 20% of the page is no furniture, however narrow.
