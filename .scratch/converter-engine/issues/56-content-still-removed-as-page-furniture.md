@@ -15,7 +15,7 @@
 - **A form whose printed lines are less than half of every copy's body,** as long answers outnumber them.
 - **Copies OCR misread so badly** that most lines are less than 0.9 alike (`_ALIKE`).
 
-**Decided with the user, 2026-12-29:** four rules in one PR, all in `layout.py`. (Changed while building: see the comment "Built and reviewed".) The fourth comes from ticket 48's comment "what ticket 55 leaves".
+**Decided with the user, 2026-12-29:** four rules in one PR (three in the end: the fourth was dropped in review), all in `layout.py`. (Changed while building: see the comment "Built and reviewed".) The fourth comes from ticket 48's comment "what ticket 55 leaves".
 
 1. **A page left with nothing but pictures.** Pages that removal leaves with no row that says something, no table, and only pictures count as copies of each other. So a line that repeats only on such pages stays. A line that is also on another kind of page still goes, such as a contract's header on its photo pages, and so do page counters. Accepted cost: an annex of nothing but photos, with a header of its own, keeps that header on every page. `GLOSSARY.md`, "Page furniture", says so.
 2. **Junk OCR read beside a table's cells.** `_body_lines` takes from a cell's line only what OCR is sure of, as `_sure_text` does for a row, and the whole line when it is sure of none.
@@ -27,7 +27,7 @@
 - Tables with few rows a page and values that repeat, and narrow strips down the page: they stay in ticket 48.
 
 **Acceptance**
-- [x] A test for each rule that fails before it: signed cards; a form in a table with junk beside its cells; a form with long answers and 3 printed lines in place; a long table with a merged two-row heading and one row of data on its last page.
+- [x] A test for each rule that fails before it: signed cards; a form in a table with junk beside its cells; a form with long answers and 3 printed lines in place. (The fourth, a long table with a merged two-row heading, went with its rule.)
 - [x] A contract's header still goes from its pages that hold only a photo, and from signed cards inside the contract, while the cards' own lines stay.
 - [x] On the samples, the same rows are removed as on `main` on all 159 pages.
 - [x] Furniture removal stays fast: about 2 s or less on the 110-page contract and on the 34-page supplement, and the test with 80 copies of one page still passes.
@@ -93,3 +93,15 @@ On `fix/form-titles-and-cards-near-the-edge`. All of it is in `layout.py`: `_sai
 - **Slowest case tried:** 150 copies of a form told only by rule 3, each misread differently, take about 13 s, against 0.3 s on `main`, which lost their titles.
 
 **Still left:** a long table can keep its header and footer when 3 long values, each said once a page, lie at the same height on its pages. It is in ticket 48. The two-row headings that rule 4 does not reach are there too.
+
+### 2026-12-29: Reviewed on PR #41
+
+`/code-review` and `/scrutinize` found two faults, each shown by a reproduction against `main`. The user chose to fix both before the merge.
+
+- **Rule 4 is dropped.** A label merged down the side of a form, beside a cell over two columns, still looked like column headings when another copy's table was twice as long, and the form lost a title that `main` kept. Of about 41,700 random made-up files whose tables differ more in length than those tried before, 1.7% lost a line that `main` kept, so the 0.07% above was too good. The rule only took a header off the last page of a long table, and headings cannot be told from such a form. That header is back in ticket 48.
+- **Rule 3 asks for a third of the longer body as well.** A contract with three rows to sign on at the same height on every page, above the bottom 20%, was told as copies of one form and kept its header everywhere. A form with 3 printed lines and 8 answers now loses its title again, as on `main`: ticket 57.
+
+**Checked after the fixes**
+- **Random made-up pages:** about 33,500 files, and none lost a line that `main` kept.
+- **The samples were not measured again:** their captured rows were deleted before the first commit. Both changes only tell fewer pages as copies than the version measured, which already removed the same rows as `main`.
+- **Slowest case tried:** 150 copies of a form told only by rule 3, each misread differently, take about 9 s, against 0.2 s on `main`, which lost their titles.

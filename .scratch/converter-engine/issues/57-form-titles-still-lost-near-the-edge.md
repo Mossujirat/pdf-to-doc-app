@@ -10,12 +10,12 @@
 
 **Split from:** ticket 56, on 2026-12-29. Each case was shown with made-up pages. None was seen on the samples.
 
-In the first three, the copies share less than half the lines of either's body:
+In all but the last, the copies share less than half the lines of either's body:
 - **Printed lines that move from copy to copy,** as answers of different lengths push them down the page. Ticket 56's rule needs them at the same height.
 - **Fewer than 3 printed lines of 8 characters or more** in the body.
+- **Printed lines that are less than a third of the longer copy's body,** such as 3 printed lines beside 8 answers. Without this limit, a contract signed at the same place on every page kept its header everywhere.
 - **Copies OCR misread so badly** that most lines are less than 0.9 alike (`_ALIKE`). This took about 1 letter in 8 misread, in different places on each copy; the worst page of `corpus/degraded` has a CER of 3.4%.
 - **Two copies with one line left after removal,** such as two cards with a second line further in than the edge band: the page is not left bare, so the first line still goes.
-- **A table of a few rows whose first row looks like column headings,** when another copy's table is at least twice as long: ticket 56's rule for headings two rows deep can take the form's own rows for them. Seen in 0.07% of random made-up files.
 
 **What is known so far** (ticket 56)
 - **Asking for 2 printed lines, not 3,** changed nothing on the samples. With 1, a row came back on one page of the 110-page contract.

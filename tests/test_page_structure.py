@@ -75,32 +75,34 @@ def test_a_title_near_the_top_of_a_form_set_in_a_table_is_kept() -> None:
 
 
 def test_a_form_in_a_table_with_a_label_merged_down_its_side_keeps_its_title() -> None:
-    # The label spans most of the rows, as a cell of column headings spans theirs, but heads no columns. One
-    # copy has twice the rows, so that the tables are compared as pages of a long table are.
+    # Found in review: the label, beside a cell over two columns, looks like column headings several rows
+    # deep, and one copy's table is twice as long, as a long table's pages can be.
     title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
 
-    def form(name: str, district: str, day: str, amount: str, *more: tuple[str, ...]) -> list[Line]:
-        side = (Cell("ผู้รับเงิน", rowspan=3), "ชื่อ", name, "ตัวบรรจง")
-        rows = (side, ("เขต", district, "ตามบัตร"), ("วันที่", day, "ที่รับ"), ("ยอด", amount, f"{amount}.00", ""), *more)
-        return [Styled(title, y=75), Grid(rows=rows, widths=(100, 80, 120, 100), y=250)]
-
-    pages = markdown_pages(form("สมชาย", "บางรัก", "1 มี.ค.", "500"), form("สมหญิง", "ดุสิต", "2 เม.ย.", "750", *[("โอน", f"{day} เม.ย.", "ครบ", "") for day in range(3, 7)]))
-
-    assert [page.split("\n\n")[0] for page in pages] == [title, title]
-
-
-def test_a_form_whose_side_label_stands_beside_a_wide_cell_keeps_its_title() -> None:
-    # Found in review: with a wide cell beside it, the label was taken for column headings four rows deep.
-    title = "ใบรับเงินค่าตอบแทนผู้ประเมินโครงการ"
-
-    def form(name: str, amount: str) -> list[Line]:
+    def form(name: str, amount: str, *more: tuple[str, ...]) -> list[Line]:
         side = (Cell("ผู้รับเงิน", rowspan=4), Cell("ขอรับรองว่าได้รับเงินจริง", colspan=2))
-        rows = (side, ("บัตร", "แนบแล้ว"), ("บัญชี", "แนบแล้ว"), ("ใบเสร็จ", "ไม่มี"), (name, amount, "บาท"))
+        printed = (("บัตร", "แนบแล้ว"), ("บัญชี", "แนบไว้"), ("ใบเสร็จ", "ไม่มี"))
+        rows: tuple[tuple[Cell | str, ...], ...] = (side, *printed, (name, amount, "บาท"), *more)
         return [Styled(title, y=75), Grid(rows=rows, widths=(100, 120, 120), y=250)]
 
-    pages = markdown_pages(form("สมชาย", "500"), form("สมหญิง", "750"))
+    more = [(f"งวด {number}", f"{number}20", "โอน") for number in range(2, 7)]
+    pages = markdown_pages(form("สมชาย", "500"), form("สมหญิง", "750", *more))
 
     assert [page.split("\n\n")[0] for page in pages] == [title, title]
+
+
+def test_the_header_of_a_contract_signed_at_the_same_place_on_every_page_is_removed() -> None:
+    # Found in review: three rows to sign on, at the same height, told the pages as copies of one form.
+    header = "สัญญาเลขที่ T-001 ฉบับลงนาม"
+    signed = [Styled(f"ลงชื่อ {who}", y=560 + 30 * index) for index, who in enumerate(("ผู้ให้ทุน", "ผู้รับทุน", "พยาน"))]
+
+    def page(number: int) -> list[Line]:
+        clauses = [Styled(f"ผู้รับทุนต้องส่งรายงานงวดที่ {number}{row} ให้ผู้ให้ทุน", y=180 + 40 * row) for row in range(8)]
+        return [Styled(header, y=TOP_EDGE), *clauses, *signed]
+
+    pages = markdown_pages(page(1), page(2), page(3))
+
+    assert [header in text for text in pages] == [False] * 3
 
 
 def test_the_header_over_a_long_table_whose_values_repeat_in_the_same_places_is_removed() -> None:
@@ -109,8 +111,8 @@ def test_the_header_over_a_long_table_whose_values_repeat_in_the_same_places_is_
     states = ("ดำเนินการแล้วเสร็จ", "อยู่ระหว่างดำเนินการ", "ยังไม่เริ่มดำเนินการ")
 
     def page(number: int) -> list[Line]:
-        rows = [(f"{number}.{row}", f"งานที่ {number}{row}", states[row % 3], f"{number}{row}0") for row in range(1, 10)]
-        return [Styled(header, y=TOP_EDGE), Grid(rows=(("ที่", "งาน", "สถานะ", "งบ"), *rows), widths=(60, 100, 180, 80), y=200)]
+        rows = [(f"งานที่ {number}{row}", states[row % 3]) for row in range(1, 10)]
+        return [Styled(header, y=TOP_EDGE), Grid(rows=(("งาน", "สถานะ"), *rows), widths=(120, 200), y=200)]
 
     pages = markdown_pages(page(1), page(2), page(3))
 
@@ -130,20 +132,6 @@ def test_the_header_and_footer_around_a_table_that_runs_over_pages_are_removed()
     pages = markdown_pages(page(1, 8), page(2, 8), page(3, 1))
 
     assert [(headings[0] in text, header in text, footer in text) for text in pages] == [(True, False, False)] * 3
-
-
-def test_the_header_over_a_table_with_column_headings_two_rows_deep_is_removed_from_its_last_page() -> None:
-    # Found in review: the last page has a single row left, so that the second row of headings is half of its cells.
-    headings = ((Cell("รายการ", rowspan=2), Cell("งบประมาณ", colspan=3)), ("ขอ", "อนุมัติ", "จ่ายจริง"))
-    header = "รายงานงบประมาณประจำปี"
-
-    def page(number: int, count: int) -> list[Line]:
-        rows = [(f"งาน {number}.{row}", f"{number}{row}0,000", f"{number}{row}5,000", "") for row in range(1, count + 1)]
-        return [Styled(header, y=TOP_EDGE), Grid(rows=(*headings, *rows), widths=(120, 100, 100, 100), y=200)]
-
-    pages = markdown_pages(page(1, 8), page(2, 8), page(3, 1))
-
-    assert [("อนุมัติ" in text, header in text) for text in pages] == [(True, False)] * 3
 
 
 def test_a_footer_under_pages_whose_header_is_set_in_a_table_is_removed() -> None:

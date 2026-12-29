@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import cache
 from itertools import islice
+from math import ceil
 from statistics import median
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
@@ -91,9 +92,12 @@ _PAGE_NUMBERS_IN_A_ROW = 3
 # contract, 4 of 6 pairs that shared half of the shorter body had a page with one line (2026-12-27).
 _ENOUGH_LINES = 3
 # Pages that share this many lines of their bodies, each at the same height on both, are copies of one
-# form, however many lines its answers add. On the sample contracts (2026-12-29), 2 lines told no more
-# pages as copies in a way that changed their rows, and 1 line gave a page back its footer.
+# form, though its answers are longer than what is printed on it. On the sample contracts (2026-12-29),
+# 2 lines told no more pages as copies in a way that changed their rows, and 1 line gave a page back its
+# footer. They must also be this share of the longer body: a contract signed at the same place on every
+# page has three rows to sign on there, among many lines of its own (found in review).
 _PRINTED_LINES = 3
+_PRINTED_SHARE = 1 / 3
 _DIGIT = re.compile(r"\d")  # Thai digits too
 # A numbered list item starts with "1.", "1)", "(1)", "1.2" or "1.2.", or with a Thai
 # letter in brackets, "(ก)" or "ก)", followed by a space. "ก." is left out: it is
@@ -917,17 +921,16 @@ def _copies(pages: list[PageRows]) -> Copies:
     """Tells whether two pages, by their indexes, are copies of one page, such as a form filled in for
     each of several people or a page scanned twice: they share half the lines of either's body or more,
     as one person's answers can be longer than another's; or half of both, when one has fewer than
-    `_ENOUGH_LINES`; or a few lines at the same height, however long the answers (see `_PRINTED_LINES`).
+    `_ENOUGH_LINES`; or a third of both, each line at the same height (see `_PRINTED_LINES`).
     What repeats on copies is their content. Pages that share a line or two, as a signatory's name, are
     none. Between two OCR pages, lines OCR read alike are shared too (see `_shared_lines`): on the
     corpus's damaged scans, copies of one page had as few as 2 lines in 10 the same.
 
     Each pair is compared once at most. Pages that share half of both bodies are put in one group, whose
     pages are all copies of each other, so that a batch of one form is not compared pair by pair."""
-    table_rows = [sum(len(table.rows) for table in page.tables) for page in pages]
-    placed_lines = cache(lambda index, long_table: _body_lines(pages[index], long_table))
-    body_lines = cache(lambda index, long_table: tuple(dict.fromkeys(text for text, _ in placed_lines(index, long_table))))
-    single_lines = cache(lambda index, long_table: _single_lines(placed_lines(index, long_table)))
+    placed_lines = cache(lambda index: _body_lines(pages[index]))
+    body_lines = cache(lambda index: tuple(dict.fromkeys(text for text, _ in placed_lines(index))))
+    single_lines = cache(lambda index: _single_lines(placed_lines(index)))
     letters = _Letters()
     groups = list(range(len(pages)))  # the group each page is in
 
@@ -935,10 +938,7 @@ def _copies(pages: list[PageRows]) -> Copies:
     def compared(page: int, other: int) -> bool:
         if groups[page] == groups[other]:
             return True
-        # Copies of one form have about as many rows; the last page of a long table can have a few left.
-        fewest_rows, most_rows = sorted((table_rows[page], table_rows[other]))
-        long_table = 0 < 2 * fewest_rows <= most_rows
-        fewer, more = sorted((body_lines(page, long_table), body_lines(other, long_table)), key=len)
+        fewer, more = sorted((body_lines(page), body_lines(other)), key=len)
         half_of_both = max(1, (len(more) + 1) // 2)
         needed = max(1, (len(fewer) + 1) // 2) if len(fewer) >= _ENOUGH_LINES else half_of_both
         ocr = pages[page].kind == pages[other].kind == "ocr"
@@ -946,9 +946,8 @@ def _copies(pages: list[PageRows]) -> Copies:
         if shared >= half_of_both and len(fewer) >= _ENOUGH_LINES:
             joined, left = groups[page], groups[other]
             groups[:] = [joined if group == left else group for group in groups]
-        return shared >= needed or _printed_alike(
-            single_lines(page, long_table), single_lines(other, long_table), letters if ocr else None
-        )
+        printed = max(_PRINTED_LINES, ceil(_PRINTED_SHARE * len(more)))
+        return shared >= needed or _printed_alike(single_lines(page), single_lines(other), printed, letters if ocr else None)
 
     return lambda page, other: compared(min(page, other), max(page, other))
 
@@ -1002,8 +1001,8 @@ def _single_lines(lines: PlacedLines) -> PlacedLines:
     return tuple((text, middle) for text, middle in lines if len(text) >= _ALIKE_LENGTH and times[text] == 1)
 
 
-def _printed_alike(lines: PlacedLines, others: PlacedLines, letters: _Letters | None) -> bool:
-    """Whether at least `_PRINTED_LINES` of the `lines` have one of the `others` at the same height that
+def _printed_alike(lines: PlacedLines, others: PlacedLines, enough: int, letters: _Letters | None) -> bool:
+    """Whether at least `enough` of the `lines` have one of the `others` at the same height that
     says the same or, given the document's `letters`, is alike (see `_shared_lines`)."""
 
     def printed_there_too(text: str, middle: float) -> bool:
@@ -1014,7 +1013,7 @@ def _printed_alike(lines: PlacedLines, others: PlacedLines, letters: _Letters | 
         )
 
     found = (line for line in lines if printed_there_too(*line))
-    return sum(1 for _ in islice(found, _PRINTED_LINES)) >= _PRINTED_LINES
+    return len(lines) >= enough and sum(1 for _ in islice(found, enough)) >= enough
 
 
 def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies) -> bool:
@@ -1026,14 +1025,14 @@ def _enough_non_copies(page: int, others: set[int], enough: int, copies: Copies)
     return sum(1 for _ in islice(non_copies, enough)) >= enough
 
 
-def _body_lines(page: PageRows, long_table: bool) -> PlacedLines:
+def _body_lines(page: PageRows) -> PlacedLines:
     """What tells the page from others: what OCR is sure of in its rows, each at least
     `_ALIKE_LENGTH` characters long, so that a word that repeats, such as a label, is not taken for a
     copied line; and in the lines of its tables, as a form is often set in one, however short, as amounts
     are what tells the pages of a long table apart. Lines near the page's edges (see `_OCR_EDGE_REACH`)
-    are left out, as a header can be set in a table too. So are a table's column headings, which repeat
-    on each page the table runs over, unless it has no other row: with `long_table`, as many rows deep as
-    they are (see `_heading_rows`), and the first row otherwise."""
+    are left out, as a header can be set in a table too. So is a table's first row, unless it has no
+    other: its column headings, which repeat on each page the table runs over. Headings two rows deep
+    cannot be told from a form with a label merged down its side (found in review)."""
 
     def placed(rows: Iterable[Row]) -> Iterator[tuple[str, float]]:
         return (
@@ -1045,7 +1044,7 @@ def _body_lines(page: PageRows, long_table: bool) -> PlacedLines:
     in_cells = (
         (_sure_text(line), line.centre / page.height)
         for table in page.tables
-        for row in table.rows[_heading_rows(table) if long_table else 1 :] or table.rows
+        for row in table.rows[1:] or table.rows
         for cell in row
         for line in cell.lines
         if _OCR_EDGE_REACH < line.centre / page.height < 1 - _OCR_EDGE_REACH
@@ -1054,14 +1053,6 @@ def _body_lines(page: PageRows, long_table: bool) -> PlacedLines:
     long_rows = ((text, middle) for text, middle in placed(page.rows) if len(text) >= _ALIKE_LENGTH)
     in_tables = ((text, middle) for text, middle in (*in_cells, *in_incomplete_tables) if any(char.isalnum() for char in text))
     return (*long_rows, *in_tables)
-
-
-def _heading_rows(table: PlacedTable) -> int:
-    """How many rows deep the table's column headings are. They are one row deep, unless a heading in the
-    first row stands over several columns that have headings of their own: then as deep as the tallest
-    cell of that row, such as "รายการ" beside "งบประมาณ" over two columns."""
-    first = table.rows[0] if table.rows else ()
-    return max(cell.rowspan for cell in first) if any(cell.colspan > 1 for cell in first) else 1
 
 
 def _sure_text(row: Row | CellLine) -> str:

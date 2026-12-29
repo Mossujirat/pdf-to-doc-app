@@ -59,8 +59,8 @@ Ticket 55 keeps a row that repeats only on copies of one page. Its second review
 
 The known limitation's wording changed in the release of 29 December: it covers text pages and the header of a form filled in several times in one file as well.
 
-**2026-12-29, what ticket 56 takes from here**
+**2026-12-29, after ticket 56**
 
-- **Ticket 56 takes the table with two rows of column headings,** when a heading of the first row stands over several columns and the last page's table is at most half as long as the other's. Otherwise the header and footer still stay on the last page, and that is left here.
-- **New here:** a long table keeps its header and footer when 3 values of 8 characters or more, each said once a page, lie at the same height on its pages, as ticket 56 then takes the pages for copies of one form. Shown with made-up pages; none was seen on the samples.
-- **The other two stay here,** by the user's decision: the table with few rows a page, as its fix would lose the titles of some forms, and the narrow strip, which only adds a placeholder.
+- **The table with two rows of column headings stays here.** Ticket 56 had a rule for it, dropped in the review of PR #41: headings two rows deep cannot be told from a form with a label merged down its side, which then lost its title.
+- **The other two stay here as well,** by the user's decision: the table with few rows a page, as its fix would lose the titles of some forms, and the narrow strip, which only adds a placeholder.
+- **New here:** pages keep their header and footer when at least 3 lines of 8 characters or more, each said once a page, lie at the same height on both and are a third of the longer body. Ticket 56 takes such pages for copies of one form. It can happen to short pages with three rows to sign on at the same place, above the bottom 20%, and to tables with few rows. Shown with made-up pages; none was seen on the samples.
