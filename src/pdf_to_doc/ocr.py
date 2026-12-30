@@ -35,6 +35,7 @@ from pdf_to_doc.layout import (
 )
 from pdf_to_doc.markers import lost_marker
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, ink_marks, ring_in_colour
+from pdf_to_doc.row_labels import with_row_labels
 from pdf_to_doc.thai import UPPER_MARK
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
 from pdf_to_doc.words import unknown_words, word_starts
@@ -419,18 +420,24 @@ def _ocr_page(
         reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
         whole: list[Grid] = []
         incomplete: list[list[TextBox]] = []
+        incomplete_areas: list[Box] = []
         # Rules round no text, such as the printed dots of a watermark, make no table.
         for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
             stray = [box for box in outside if _centred_in(box, grid.box)]
             if stray or any(_through_a_rule(box, cell, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
                 outside = _without(outside, stray)
                 incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
+                incomplete_areas.append(grid.box)
             else:
                 whole.append(grid)
-        grids = tuple(whole)
         for part_rules in rules.parts:
             taken, outside = _part_ruled(part_rules, outside, unit, reach)
             incomplete.append(taken)
+            if taken:
+                x0, top, x1, bottom = part_rules.box
+                incomplete_areas.append((x0, top, x1, max(bottom, *(box.box[3] for box in taken))))
+        size = unit / _BOX_HEIGHT_PER_FONT_SIZE
+        grids, in_cells, outside = with_row_labels(whole, in_cells, outside, size, incomplete_areas)
         pixels = _pixels(image)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
@@ -442,6 +449,12 @@ def _ocr_page(
         lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
         lines = [line for part_lines in lines_by_part for line in part_lines]
         lines_in_cells = {cell: printed_lines(tuple(boxes_in_cell)) for cell, boxes_in_cell in in_cells.items()}
+        # A row label can be an item of a list, as a line of the page can.
+        lines_in_cells |= {
+            cell: [_line_with_marker_spaced(line) for line in with_markers(printed)]
+            for cell, printed in lines_in_cells.items()
+            if cell.column == 0 and not cell.ruled
+        }
         # The font size is told by the engine's boxes; a text-layer row's height is its own font's.
         cell_lines = [
             line
@@ -710,29 +723,15 @@ def _incomplete_table(lines: list[list[TextBox]], scale: float, size: float) -> 
 
 
 def _table(grid: Grid, lines_in_cells: dict[GridCell, list[list[TextBox]]], scale: float, size: float) -> PlacedTable:
-    """The grid as a table on the page, in points, each cell holding its printed lines. A place
-    in the grid that no cell covers is an empty cell, so the columns stay aligned."""
-    starts = {(cell.row, cell.column): cell for cell in grid.cells}
-    covered = {
-        (cell.row + down, cell.column + across)
-        for cell in grid.cells
-        for down in range(cell.rowspan)
-        for across in range(cell.colspan)
-    }
-    rows = []
-    for row in range(grid.rows):
-        cells = []
-        for column in range(grid.columns):
-            if (row, column) in starts:
-                cell = starts[(row, column)]
-                lines = tuple(_cell_line(line, scale, size) for line in lines_in_cells.get(cell, []))
-                x0, y0, x1, y1 = (edge * scale for edge in cell.box)
-                cells.append(RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1)))
-            elif (row, column) not in covered:
-                cells.append(RawCell(lines=()))
-        rows.append(tuple(cells))
+    """The grid as a table on the page, in points, each cell holding its printed lines."""
+
+    def raw(cell: GridCell) -> RawCell:
+        lines = tuple(_cell_line(line, scale, size) for line in lines_in_cells.get(cell, []))
+        x0, y0, x1, y1 = (edge * scale for edge in cell.box)
+        return RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1))
+
     x0, top, x1, bottom = (edge * scale for edge in grid.box)
-    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=tuple(rows))
+    return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=grid.laid_out(raw))
 
 
 def _cell_line(line: list[TextBox], scale: float, size: float) -> CellLine:

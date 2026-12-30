@@ -504,10 +504,10 @@ def _wraps(line: CellLine, following: CellLine, cell: RawCell) -> bool:
     assert cell.box, "a cell that holds lines has a box"
     left, _, right, _ = cell.box
     padding = min(min(each.x0 for each in cell.lines) - left, right - max(each.x1 for each in cell.lines), line.size / 2)
-    return line.x1 - line.x0 + _first_word_width(following) > right - left - 2 * max(padding, 0.0)
+    return line.x1 - line.x0 + first_word_width(following) > right - left - 2 * max(padding, 0.0)
 
 
-def _first_word_width(line: CellLine | Row) -> float:
+def first_word_width(line: CellLine | Row) -> float:
     """How wide the line's first word is, by its share of the line's letters. Marks above and
     below the letters take no room."""
     letters = len(_THAI_MARK.sub("", line.text.strip()))
@@ -1172,7 +1172,7 @@ def _starts_new_item(row: Row, previous: Row, in_list_item: bool, right_edge: fl
         return True
     if not _NUMBERED_ITEM.match(row.text):
         return False
-    if _REFERENCE_AT_END.search(previous.text) and previous.x1 + _first_word_width(row) > right_edge:
+    if _REFERENCE_AT_END.search(previous.text) and previous.x1 + first_word_width(row) > right_edge:
         return False
     stops_short = previous.x1 < right_edge - 2 * row.size
     return in_list_item or stops_short

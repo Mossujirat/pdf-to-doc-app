@@ -952,6 +952,50 @@ PART_RULED_TABLE_DOCUMENTS = (
     ),
 )
 
+
+def outside(text: str) -> Cell:
+    """Text level with a row of a table, outside its rules."""
+    return Cell(text, boxed=False)
+
+
+def amount(text: str) -> Cell:
+    return Cell(text, align="right")
+
+
+# A budget sheet as a spreadsheet prints it: only the cells of its numbers are ruled. The items'
+# names lie to their left, one of them on two lines, and the total's share to their right. The
+# numbers are ruled in two blocks on the same rows, a gap apart, the first of them with its
+# headings above its rules and nothing beside the total.
+BUDGET_SHEET = Grid(
+    rows=(
+        (*map(outside, ("หมวดค่าตอบแทน", "คน", "ต่อเดือน", "")), "งวดที่ 1", "รวม", outside("ร้อยละ")),
+        (outside("หัวหน้าโครงการ"), "1", amount("3,000"), outside(""), amount("18,000"), amount("36,000"), outside("")),
+        (outside("นักวิจัยร่วมและ\nผู้ช่วยนักวิจัย"), "2", amount("2,000"), outside(""), amount("24,000"), amount("48,000"), outside("")),
+        (*map(outside, ("รวมค่าตอบแทน", "", "", "")), amount("42,000"), amount("84,000"), outside("12.50")),
+    ),
+    widths=(125, 40, 60, 25, 65, 65, 60),
+)
+BUDGET_SHEET_PAGE: list[str | Grid] = ["งบประมาณของโครงการแยกตามหมวดรายจ่าย", BUDGET_SHEET, "ผู้รับทุนต้องใช้เงินตามรายการที่ได้รับอนุมัติเท่านั้น"]
+BUDGET_SHEET_REFERENCE = (
+    "งบประมาณของโครงการแยกตามหมวดรายจ่าย\n\n"
+    "| หมวดค่าตอบแทน | คน | ต่อเดือน | งวดที่ 1 | รวม | ร้อยละ |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+    "| หัวหน้าโครงการ | 1 | 3,000 | 18,000 | 36,000 |  |\n"
+    "| นักวิจัยร่วมและผู้ช่วยนักวิจัย | 2 | 2,000 | 24,000 | 48,000 |  |\n"
+    "| รวมค่าตอบแทน |  |  | 42,000 | 84,000 | 12.50 |\n\n"
+    "ผู้รับทุนต้องใช้เงินตามรายการที่ได้รับอนุมัติเท่านั้น"
+)
+ROW_LABEL_DOCUMENTS = (
+    SyntheticDocument(
+        name="budget-sheet",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(lines=BUDGET_SHEET_PAGE, reference=BUDGET_SHEET_REFERENCE),
+            SyntheticPage(lines=scanned(BUDGET_SHEET_PAGE, seed=41), reference=BUDGET_SHEET_REFERENCE),
+        ),
+    ),
+)
+
 # Pages set in two columns of body text, each paragraph whole in its column, and a
 # cover sheet whose labels are set apart from their values.
 THAI_COLUMNS_TITLE = "ข้อกำหนดและเงื่อนไขการให้ทุนวิจัย"
@@ -1357,6 +1401,7 @@ ALL_DOCUMENTS = (
     + TWO_COLUMN_DOCUMENTS
     + RULED_TABLE_DOCUMENTS
     + PART_RULED_TABLE_DOCUMENTS
+    + ROW_LABEL_DOCUMENTS
     + FURNITURE_DOCUMENTS
     + LIST_MARKER_DOCUMENTS
 )

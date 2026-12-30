@@ -1,4 +1,5 @@
-"""Ruled grids in a page image: the cells that a table's rules make, for tables on OCR pages.
+"""Ruled grids: the cells that a table's rules make. On OCR pages they are found here, in the page
+image; on text pages PyMuPDF finds them (see `pdf_text`).
 
 Long horizontal and vertical rules are found in the image, and the cells are the
 spaces they close off, with row and column spans where a rule is left out to merge cells.
@@ -6,12 +7,13 @@ Rules that make no whole grid can still show a table, whose text cannot be place
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from pdf_to_doc.layout import EDGE_BAND
+from pdf_to_doc.layout import EDGE_BAND, RawCell
 
 Box = tuple[float, float, float, float]
 
@@ -37,14 +39,25 @@ _SLANT_ALLOWANCE = 5
 
 @dataclass(frozen=True)
 class GridCell:
-    """A cell of a grid: where it lies, between the middles of the rules around it, and the
-    row and column it starts in, counted along the grid's lines, with its spans."""
+    """A cell of a grid: where it lies, between the rules around it, and the row and column it
+    starts in, with its spans. A cell that is not `ruled` is a place beside the rules, where text of
+    the table lies (see `row_labels`)."""
 
     box: Box
     row: int
     column: int
     rowspan: int = 1
     colspan: int = 1
+    ruled: bool = True
+
+    @property
+    def places(self) -> set[tuple[int, int]]:
+        """The rows and columns the cell covers."""
+        return {
+            (row, column)
+            for row in range(self.row, self.row + self.rowspan)
+            for column in range(self.column, self.column + self.colspan)
+        }
 
 
 @dataclass(frozen=True)
@@ -55,6 +68,20 @@ class Grid:
     rows: int
     columns: int
     cells: tuple[GridCell, ...]
+
+    def laid_out(self, raw: Callable[[GridCell], RawCell]) -> tuple[tuple[RawCell, ...], ...]:
+        """The grid row by row, `raw` giving each cell's text. A place in the grid that no cell
+        covers is an empty cell, so the columns stay aligned."""
+        starts = {(cell.row, cell.column): cell for cell in self.cells}
+        covered = {place for cell in self.cells for place in cell.places}
+        return tuple(
+            tuple(
+                raw(starts[row, column]) if (row, column) in starts else RawCell(lines=())
+                for column in range(self.columns)
+                if (row, column) in starts or (row, column) not in covered
+            )
+            for row in range(self.rows)
+        )
 
 
 @dataclass(frozen=True)
