@@ -174,7 +174,6 @@ def test_upright_numbers_read_surely_in_tall_boxes_keep_their_lines() -> None:
     engine = Rereading(lines, {0: numbers})
 
     assert "| 11<br>12<br>13 | ค่าเดินทาง | 5 |" in markdown_page(lines, engine)
-    assert page_turns(engine) == [0]
 
 
 def test_a_box_over_two_lines_stays_marked_when_only_one_of_them_reads_surely_turned() -> None:
@@ -204,6 +203,16 @@ def test_text_the_first_reading_marks_as_uncertain_is_read_again_as_if_it_ran_up
 
     assert "ค่าใช้สอยทั่วไป" in page
     assert "RLKQ" not in page
+
+
+def test_a_sideways_header_too_short_to_tell_still_leads_to_one_the_first_reading_missed() -> None:
+    short = TextBox("ปี", (300, 400, 316, 430), 0.99)
+    missed = TextBox("จำนวนเงินรวม", (340, 380, 356, 450), 0.99)
+
+    page = markdown_page(BODY, Rereading(BODY, {0: [short], 270: [short, missed]}))
+
+    assert "ปี" in page
+    assert "จำนวนเงินรวม" in page
 
 
 def test_a_short_sideways_header_has_the_page_read_again() -> None:

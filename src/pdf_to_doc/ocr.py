@@ -106,15 +106,15 @@ _READ_UPRIGHT = 0.8
 _UPSIDE_DOWN_CHARACTERS = 20
 # A box this many times as tall as wide, with this many characters, may be sideways text, for which the
 # page is read again, turned: PaddleOCR turns every such box before reading it. Characters are counted
-# without the marks above and below them. 7 of the samples' upright OCR pages showed one.
+# as `_letters` does. 7 of the samples' upright OCR pages showed one.
 _TURNED_BY_THE_ENGINE = 1.5
 _SIDEWAYS_CHARACTERS = 2
-# A line across the turned page is taken for sideways text when it is read this surely, holds this many
-# characters, as upright ones up to two can stand taller than wide, and this many for each time it is as
-# long as its box is tall. On the samples' upright pages, all read turned both ways, 18 lines of sideways
-# text were read 0.88 sure or more, with 2.5 characters or more to that length. Two numbers printed
-# upright, one over the other, were read as one line, 0.86 sure, with 0.9; other junk of three
-# characters or more, 0.73 sure at most.
+# A line across the turned page, or such a box read surely, is taken for sideways text when it is read
+# this surely, holds this many characters, as upright ones up to two can stand taller than wide, and
+# this many for each time it is as long as its box is tall. On the samples' upright pages, all read
+# turned both ways, 18 lines of sideways text were read 0.88 sure or more, with 2.5 characters or more
+# to that length. Two numbers printed upright, one over the other, were read as one line, 0.86 sure,
+# with 0.9; other junk of three characters or more, 0.73 sure at most.
 _SURE_SIDEWAYS = LOW_CONFIDENCE
 _SIDEWAYS_LINE_CHARACTERS = 3
 _CHARACTERS_ALONG = 1.5
@@ -306,9 +306,9 @@ def _with_sideways_text(engine: OcrEngine, image: PageImage, boxes: tuple[TextBo
     tall = [
         box for box in boxes if _height(box) >= _TURNED_BY_THE_ENGINE * _width(box) and _letters(box) >= _SIDEWAYS_CHARACTERS
     ]
-    runs_down = [box for box in tall if _surely_sideways(box)]
-    may_run_up = any(box.confidence < _SURE_SIDEWAYS for box in tall)
-    turns = [turn for turn, shown in ((90, may_run_up), (270, bool(runs_down))) if shown]
+    read_surely = [box for box in tall if box.confidence >= _SURE_SIDEWAYS]
+    turns = [turn for turn, shown in ((90, len(read_surely) < len(tall)), (270, bool(read_surely))) if shown]
+    runs_down = [box for box in read_surely if _surely_sideways(box)]
     boxes = tuple(_sideways(box, 270) if any(box is other for other in runs_down) else box for box in boxes)
     for turn in turns:
         boxes = _with_lines_read_turned(boxes, _sideways_lines(engine, image, turn))
@@ -369,7 +369,8 @@ def _with_lines_read_turned(boxes: tuple[TextBox, ...], lines: list[_SidewaysBox
 
 
 def _letters(box: TextBox) -> int:
-    """How many characters the box's text shows side by side, without the marks above and below them."""
+    """How many characters the box's text holds, without spaces, tone marks and vowels below. Vowels above
+    count, as Unicode gives them no combining class: the thresholds were measured with this count."""
     return sum(not character.isspace() and not unicodedata.combining(character) for character in box.text)
 
 

@@ -204,8 +204,8 @@ class Row:
     # On an OCR page, how tall the engine's boxes in the row are, their median in points: the row's
     # own type, where `size` is the page's. None for a row from the text layer.
     box_height: float | None = None
-    # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them,
-    # that comes after the paragraph it lies beside.
+    # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them.
+    # One whose middle lies beside a paragraph's later lines comes after it.
     stands_apart: bool = False
 
 
