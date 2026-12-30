@@ -6,7 +6,7 @@ A page is a list of lines, drawn top to bottom:
   way justified text, tab stops or word-by-word PDF writers place glyphs
 - a `Styled` line sets its own size, weight, indent, alignment or position
 - a `Grid` is a ruled table; its cells may span rows and columns, and a cell's
-  text may hold several lines separated by newlines
+  text may hold several lines separated by newlines, or be set sideways
 - a `Picture` is an image: a photo, a signature, a stamp or a chart
 - an empty string leaves a blank line, which starts a new paragraph
 
@@ -53,6 +53,11 @@ LEFT = 72
 TOP = 100
 
 
+# How far a reader turns the page clockwise to read sideways text: 90 when it runs from bottom to
+# top, 270 when it runs from top to bottom, and 0 for text that runs across the page.
+Turn = Literal[0, 90, 270]
+
+
 @dataclass(frozen=True)
 class Spaced:
     pieces: tuple[str, ...]
@@ -72,6 +77,8 @@ class Styled:
     colour: tuple[float, float, float] | None = None  # printed in this colour, RGB from 0 to 1, or black
     # Marked with a highlighter of this colour, as a reader marks a passage on paper before scanning it.
     highlight: tuple[float, float, float] | None = None
+    # Set sideways, starting from `x` and `y`, which it needs; it takes up no line.
+    turn: Turn = 0
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,9 @@ class Cell:
     rowspan: int = 1
     boxed: bool = True  # False draws the text with no box around it
     align: Literal["left", "right", "centre"] = "left"  # where each line sits in the cell
+    # Set sideways, as a header is to keep its column narrow: each line starts at the cell's foot and
+    # the next lies to its right (90), or at its top and the next lies to its left (270).
+    turn: Turn = 0
 
 
 @dataclass(frozen=True)
@@ -233,6 +243,10 @@ def _draw_lines(
     Pictures go on `pictures_on`, if given, at the same place."""
     y: float = TOP
     for line in lines:
+        if isinstance(line, Styled) and line.turn:
+            assert line.y is not None, "sideways text says where it starts"
+            _draw(page, line.x, line.y, line.text, _weight(font_file, line.bold), line.size, invisible, line.colour, line.turn)
+            continue
         if isinstance(line, Styled):
             y = line.y if line.y is not None else y
             y += _draw_styled(page, y, line, font_file, invisible)
@@ -518,12 +532,14 @@ TAB_GAP = 24.0
 
 @dataclass(frozen=True)
 class GridText:
-    """A piece of a grid cell's text, and where it is drawn on the page as shown."""
+    """A piece of a grid cell's text, and where it is drawn on the page as shown: `width` points long
+    from `x` on its baseline, or from there up the page when `turn` is 90, or down it when 270."""
 
     text: str
     x: float
     baseline: float
     width: float
+    turn: Turn = 0
 
 
 @dataclass(frozen=True)
@@ -550,7 +566,7 @@ def _draw_grid(page: pymupdf.Page, y: float, grid: Grid, font_file: Path, invisi
         if laid_out_cell.cell.boxed:
             page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=(0, 0, 0), width=0.5)
         for text in laid_out_cell.texts:
-            _draw(page, text.x, text.baseline, text.text, font_file, FONT_SIZE, invisible)
+            _draw(page, text.x, text.baseline, text.text, font_file, FONT_SIZE, invisible, turn=text.turn)
     return laid_out.next_baseline
 
 
@@ -569,11 +585,12 @@ def laid_out_grid(grid: Grid, y: float, font_file: Path = SARABUN) -> LaidOutGri
                 for c in range(column, column + cell.colspan):
                     covered.add((r, c))
             column += cell.colspan
-    heights = [LINE_HEIGHT + CELL_PADDING] * len(grid.rows)
+    heights: list[float] = [LINE_HEIGHT + CELL_PADDING] * len(grid.rows)
     for row_index, _, cell in placed:
         if cell.rowspan == 1:
-            lines = len(cell.text.splitlines()) or 1
-            heights[row_index] = max(heights[row_index], lines * LINE_HEIGHT + CELL_PADDING)
+            lines = cell.text.splitlines()
+            tall = max(_width(line, font_file, FONT_SIZE) for line in lines) + 8 if cell.turn else (len(lines) or 1) * LINE_HEIGHT + CELL_PADDING
+            heights[row_index] = max(heights[row_index], tall)
     for row_index, height in grid.heights:
         heights[row_index] = height
     columns = _running_sum(grid.x, grid.widths)
@@ -585,6 +602,11 @@ def laid_out_grid(grid: Grid, y: float, font_file: Path = SARABUN) -> LaidOutGri
         )
         texts: list[GridText] = []
         for line_index, text in enumerate(cell.text.splitlines()):
+            if cell.turn:
+                across = 3 + FONT_SIZE + line_index * LINE_HEIGHT
+                x, start = (rect.x0 + across, rect.y1 - 4) if cell.turn == 90 else (rect.x1 - across, rect.y0 + 4)
+                texts.append(GridText(text, x, start, _width(text, font_file, FONT_SIZE), cell.turn))
+                continue
             pieces = text.split("\t")
             width = sum(_width(piece, font_file, FONT_SIZE) for piece in pieces) + TAB_GAP * (len(pieces) - 1)
             x = {"left": rect.x0 + 4, "right": rect.x1 - 4 - width, "centre": (rect.x0 + rect.x1 - width) / 2}[cell.align]
@@ -623,8 +645,10 @@ def _draw(
     size: float,
     invisible: bool,
     colour: tuple[float, float, float] | None = None,  # black
+    turn: Turn = 0,
 ) -> None:
-    """Draw text whose baseline starts at (x, y) on the page as shown, reading upright."""
+    """Draw text whose baseline starts at (x, y) on the page as shown, reading upright once a reader
+    has turned the page `turn` degrees clockwise."""
     point = pymupdf.Point(x, y) * page.derotation_matrix
     page.insert_text(
         point,
@@ -632,7 +656,7 @@ def _draw(
         fontfile=str(font_file),
         fontname=font_file.stem,
         fontsize=size,
-        rotate=page.rotation,
+        rotate=(page.rotation + turn) % 360,
         render_mode=3 if invisible else 0,  # 3 draws nothing
         color=colour,
     )

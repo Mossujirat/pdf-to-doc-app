@@ -3,7 +3,7 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import cache
@@ -176,6 +176,7 @@ _LINE_GAP_CAP = 0.75
 _SAME_SUB_ROW = 0.4
 _THAI_MARK = re.compile(MARK)
 
+Box = tuple[float, float, float, float]
 # Tells whether two pages, by their indexes, are copies of one page (see `_copies`).
 Copies = Callable[[int, int], bool]
 # Lines of a page's body, each with its middle as a share of the page's height.
@@ -203,11 +204,46 @@ class Row:
     # On an OCR page, how tall the engine's boxes in the row are, their median in points: the row's
     # own type, where `size` is the page's. None for a row from the text layer.
     box_height: float | None = None
+    # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them.
+    # One whose middle lies beside a paragraph's later lines comes after it.
+    stands_apart: bool = False
+
+
+def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
+    """Where a box (x0, y0, x1, y1) on a page or image `width` by `height` lies once that
+    is turned `turn` degrees clockwise: 0, 90, 180 or 270."""
+    x0, y0, x1, y1 = box
+    if turn == 90:
+        return height - y1, x0, height - y0, x1
+    if turn == 180:
+        return width - x1, height - y1, width - x0, height - y0
+    if turn == 270:
+        return y0, width - x1, y1, width - x0
+    return box
+
+
+def turned_to_read(box: Box, turn: int) -> Box:
+    """Where a box of sideways text lies once the page is turned `turn` degrees clockwise to read it:
+    how far along its line and down from line to line, measured from no place in particular, so only
+    boxes turned alike compare."""
+    return turned_box(box, turn, 0, 0)
+
+
+def set_among[L](across: Sequence[tuple[float, L]], sideways: Sequence[tuple[float, Sequence[L]]]) -> list[L]:
+    """Lines of text that run across the page, in the order they come, with blocks of lines of sideways
+    text set among them: each block whole, before the first line whose middle lies below its own. Each
+    line, and each block, comes with its middle down the page."""
+    lines = [line for _, line in across]
+    for middle, block in sorted(sideways, key=lambda placed: placed[0], reverse=True):
+        at = next((number for number, (line_middle, _) in enumerate(across) if line_middle > middle), len(across))
+        lines[at:at] = block
+    return lines
 
 
 @dataclass(frozen=True)
 class CellLine:
-    """One printed line of a table cell, and where it sits on the page."""
+    """One printed line of a table cell, and where it sits on the page; sideways text, where it lies
+    once turned to be read (see `turned_to_read`)."""
 
     text: str
     x0: float
@@ -216,6 +252,7 @@ class CellLine:
     size: float
     # What the line was read from, as a row's pieces: empty on a text page, whose text layer holds it.
     pieces: tuple[Piece, ...] = ()
+    turn: int = 0  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
 
 
 @dataclass(frozen=True)
@@ -225,7 +262,7 @@ class RawCell:
     lines: tuple[CellLine, ...]
     rowspan: int = 1
     colspan: int = 1
-    box: tuple[float, float, float, float] | None = None  # its ruled edges (x0, y0, x1, y1)
+    box: Box | None = None  # its ruled edges (x0, y0, x1, y1)
 
 
 @dataclass(frozen=True)
@@ -462,12 +499,14 @@ def _with_sub_rows(rows: tuple[tuple[RawCell, ...], ...]) -> list[list[RawCell]]
 def _sub_rows(row: tuple[RawCell, ...]) -> tuple[int, set[int]]:
     """How many sub-rows the row splits into, and which of its cells hold them: two or more cells
     that each stack as many items, more than one, on lines that line up across them. A cell whose
-    lines wrap holds a sentence, not items. (1, no cells) when the row does not split."""
+    lines wrap holds a sentence, not items, and lines of sideways text lie side by side, on no line
+    of the row's. (1, no cells) when the row does not split."""
     itemised = [
         cell_index
         for cell_index, cell in enumerate(row)
         if cell.rowspan == 1
         and len(cell.lines) > 1
+        and not any(line.turn for line in cell.lines)
         and not any(_wraps(line, following, cell) for line, following in zip(cell.lines, cell.lines[1:]))
     ]
     for cell_index in itemised:
@@ -500,10 +539,14 @@ def _wraps(line: CellLine, following: CellLine, cell: RawCell) -> bool:
     """Whether the line wraps into the next, as Word wraps a line: the line and the next line's
     first word would not have fitted across the cell together. Judged by widths, so it holds
     for text set flush left, flush right or centred. The cell's padding is the least room its
-    text leaves at either edge, at most half a font size, as short centred lines leave more."""
+    text leaves at either edge, at most half a font size, as short centred lines leave more.
+    Sideways text is judged as it lies once turned to be read, and never wraps into other text."""
     assert cell.box, "a cell that holds lines has a box"
-    left, _, right, _ = cell.box
-    padding = min(min(each.x0 for each in cell.lines) - left, right - max(each.x1 for each in cell.lines), line.size / 2)
+    if line.turn != following.turn:
+        return False
+    left, _, right, _ = turned_to_read(cell.box, line.turn)
+    alike = [each for each in cell.lines if each.turn == line.turn]
+    padding = min(min(each.x0 for each in alike) - left, right - max(each.x1 for each in alike), line.size / 2)
     return line.x1 - line.x0 + first_word_width(following) > right - left - 2 * max(padding, 0.0)
 
 
@@ -538,7 +581,8 @@ def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
     joined: list[Row] = []
     for row in rows:
         previous = joined[-1] if joined else None
-        if previous and abs(row.y1 - previous.y1) <= _BASELINE_TOLERANCE * row.size and row.x0 >= previous.x1:
+        apart = row.stands_apart or (previous is not None and previous.stands_apart)
+        if previous and not apart and abs(row.y1 - previous.y1) <= _BASELINE_TOLERANCE * row.size and row.x0 >= previous.x1:
             joined[-1] = replace(
                 previous,
                 text=f"{previous.text.rstrip()} {row.text.lstrip()}",
@@ -1120,9 +1164,13 @@ def _group_rows(page: PageRows, line_gap: float) -> list[list[Row]]:
     """Group the rows of one page into paragraphs and list items, in reading order."""
     rows = [row for row in page.rows if row.text.strip()]
     # Where full lines end, assuming the side margins match.
-    right_edge = page.width - min((row.x0 for row in rows), default=0.0)
+    right_edge = page.width - min((row.x0 for row in rows if not row.stands_apart), default=0.0)
     groups: list[list[Row]] = []
+    waiting: list[list[Row]] = []  # rows that stand apart, until the paragraph they lie beside ends
     for row in rows:
+        if row.stands_apart:
+            waiting.append([row])
+            continue
         # A paragraph never runs across a table that starts between two of its rows, under them;
         # beside a table in the next column, it carries on.
         table_between = bool(groups) and any(
@@ -1131,8 +1179,9 @@ def _group_rows(page: PageRows, line_gap: float) -> list[list[Row]]:
         if groups and not table_between and _continues(groups[-1], row, page, right_edge, line_gap):
             groups[-1].append(row)
         else:
-            groups.append([row])
-    return groups
+            groups += [*waiting, [row]]
+            waiting = []
+    return groups + waiting
 
 
 def _continues(group: list[Row], row: Row, page: PageRows, right_edge: float, line_gap: float) -> bool:

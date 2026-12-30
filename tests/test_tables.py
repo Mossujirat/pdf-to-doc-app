@@ -4,7 +4,7 @@ from typing import Literal
 
 import pytest
 from markdown_reader import page_texts
-from pdf_builder import Cell, Grid, Line, Spaced, Styled, pdf
+from pdf_builder import Cell, Grid, Line, Spaced, Styled, Turn, pdf
 
 from pdf_to_doc import convert
 
@@ -173,6 +173,43 @@ def test_a_vertical_bar_inside_a_cell_does_not_break_the_markdown_table() -> Non
     grid = Grid(rows=(("รหัส", "ชื่อ"), ("A|B", "ทดสอบ")), widths=(100, 100))
 
     assert markdown_pages([grid]) == ["| รหัส | ชื่อ |\n| --- | --- |\n" + r"| A\|B | ทดสอบ |"]
+
+
+# Column headers set sideways, to keep a table's columns narrow
+
+
+def yearly_costs(turn: Turn) -> Grid:
+    """A table of costs whose headers are set sideways, two of them in two lines."""
+    return Grid(
+        rows=(
+            ("ปี", Cell("งบบุคลากร\nและค่าตอบแทน", turn=turn), Cell("ค่าใช้สอย", turn=turn), Cell("ค่าวัสดุสำนักงาน\nและอุปกรณ์", turn=turn)),
+            ("๑", "120", "35", "18"),
+        ),
+        widths=(60, 60, 40, 60),
+    )
+
+
+# As in upright cells, a line that fills its cell carries on into the next, and a shorter one keeps its break.
+YEARLY_COSTS = (
+    "| ปี | งบบุคลากร<br>และค่าตอบแทน | ค่าใช้สอย | ค่าวัสดุสำนักงานและอุปกรณ์ |\n"
+    "| --- | --- | --- | --- |\n"
+    "| ๑ | 120 | 35 | 18 |"
+)
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_sideways_headers_in_two_lines_read_in_order_in_one_row(turn: Turn) -> None:
+    assert markdown_pages([yearly_costs(turn)]) == [YEARLY_COSTS]
+
+
+def test_sideways_text_over_a_line_in_one_cell_comes_before_it() -> None:
+    grid = Grid(rows=(("ปี", ""), ("๑", "35")), widths=(60, 60), heights=((0, 120),))
+    # In the empty header cell, which runs from x 132 to 192 and from y 84 to 204.
+    sideways = [Styled("ค่าใช้สอย", x=155, y=165, turn=90), Styled("(บาท)", x=175, y=165, turn=90)]
+
+    assert markdown_pages([grid, *sideways, Styled("พันบาท", x=140, y=195)]) == [
+        "| ปี | ค่าใช้สอย<br>(บาท)<br>พันบาท |\n| --- | --- |\n| ๑ | 35 |"
+    ]
 
 
 # Found in review: every character must come out exactly once

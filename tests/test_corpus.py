@@ -133,6 +133,21 @@ def test_two_columns_are_read_one_after_the_other_and_a_cover_sheet_row_by_row()
         assert score_page(page, reference).cer < OCR_PAGE_MAX_CER, f"page {number}"
 
 
+@pytest.mark.ocr
+def test_sideways_headers_and_a_label_on_scans_come_out_each_in_its_cell() -> None:
+    # Pages 3 and 4 are scans, their sideways text set each way. Read once, as the page stands, page 3
+    # gave junk in the label and every header, and page 4 the lines of two headers in the wrong order.
+    markdown = convert((SYNTHETIC / "sideways-headers.pdf").read_bytes()).output.decode("utf-8")
+
+    for number, page in enumerate(markdown_page_texts(markdown)[2:], start=3):
+        reference = (SYNTHETIC / "sideways-headers" / reference_file_name(number)).read_text(encoding="utf-8-sig")
+        score = score_page(page, reference)
+        assert score.cer < OCR_PAGE_MAX_CER, f"page {number}"
+        assert score.broken.missing_text == 0, f"page {number}"
+        for text in ("ค่าตอบแทนนักวิจัยและผู้ช่วยวิจัย", "ค่าใช้สอยทั่วไป", "Equipment", '<td rowspan="3">งานวิจัย</td>'):
+            assert text in page, f"page {number}: {text}"
+
+
 PLACEHOLDERS = {f"[{Placeholder(kind).name}]" for kind in get_args(PlaceholderKind)}
 
 

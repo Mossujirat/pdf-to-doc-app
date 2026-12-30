@@ -4,11 +4,12 @@ crops and turned images of a page as parts of that page."""
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, NamedTuple
 
-from pdf_builder import FONT_SIZE, LINE_HEIGHT, TOP, CheckBox, Grid, Picture, Styled, laid_out_grid, laid_out_picture
+from pdf_builder import FONT_SIZE, LINE_HEIGHT, TOP, CheckBox, Grid, Picture, Styled, Turn, laid_out_grid, laid_out_picture
 
-from pdf_to_doc.ocr import Box, Language, PageImage, TextBox, turned_box
+from pdf_to_doc.layout import Box, turned_box
+from pdf_to_doc.ocr import Language, PageImage, TextBox
 from pdf_to_doc.pictures import FoundPicture, PictureLabel
 
 # How sure the engine is of a line, unless the line says otherwise.
@@ -104,12 +105,17 @@ class FakeEngine:
     It reads an upside-down page as it is, but with little confidence.
     Any smaller image is a crop of one of a sideways page's lines: read upright, it
     has the confidence of the least sure of them, and upside down little.
+
+    A line set sideways on an upright page, a `Styled` one or one in a `Grid`'s cell, is read
+    likewise: right as it stands when it runs down the page, and right when it runs up the page
+    only once the page is turned. The texts it `misses` it finds only on a turned page.
     """
 
     name = "fake"
 
-    def __init__(self, *pages: Sequence[Line] | Sideways | UpsideDown | Askew) -> None:
+    def __init__(self, *pages: Sequence[Line] | Sideways | UpsideDown | Askew, misses: Sequence[str] = ()) -> None:
         self.pages = list(pages)
+        self.misses = misses
         self.images: list[PageImage] = []  # every image it was asked to read
 
     def read(self, image: PageImage, languages: tuple[Language, ...]) -> tuple[TextBox, ...]:
@@ -124,13 +130,24 @@ class FakeEngine:
             if isinstance(page, Sideways) and page.blank_crops:
                 return ()
             lines = page.lines if isinstance(page, (Sideways, UpsideDown, Askew)) else page
-            upright = min((confidence for _, _, confidence in _laid_out(lines, 1)), default=CONFIDENT)
+            upright = min((piece.confidence for piece in _laid_out(lines, 1)), default=CONFIDENT)
             return (TextBox("-", (0, 0, image.width, image.height), UPSIDE_DOWN if off else upright),)
         if isinstance(page, (Sideways, UpsideDown)):
             return _read(page.lines, off, image) + _read(page.shown, image.turn, image)
         if isinstance(page, Askew):
             return _straightened(_read(page.lines, off, image), page.angle, image)
-        return _read(page, off, image)
+        read = _read(page, off, image)
+        return read if off else tuple(box for box in read if box.text not in self.misses)
+
+
+class _Piece(NamedTuple):
+    """A piece of text on the upright sheet: its box there in pixels, how sure the engine is of it
+    read upright, and how far a reader turns the sheet clockwise to read it."""
+
+    text: str
+    box: Box
+    confidence: float
+    turn: Turn = 0
 
 
 def _read(lines: Sequence[Line], off: int, image: PageImage) -> tuple[TextBox, ...]:
@@ -138,10 +155,13 @@ def _read(lines: Sequence[Line], off: int, image: PageImage) -> tuple[TextBox, .
     from upright. Turned a quarter turn, they stand tall and are turned counter-clockwise
     to be read, so they read right when turned clockwise."""
     sheet = (image.height, image.width) if off % 180 else (image.width, image.height)
-    readable = off in (0, 90)
     return tuple(
-        TextBox(text, turned_box(box, off, *sheet), confidence if readable else UPSIDE_DOWN)
-        for text, box, confidence in _laid_out(lines, image.dpi / 72)
+        TextBox(
+            piece.text,
+            turned_box(piece.box, off, *sheet),
+            piece.confidence if (off - piece.turn) % 360 in (0, 90) else UPSIDE_DOWN,
+        )
+        for piece in _laid_out(lines, image.dpi / 72)
     )
 
 
@@ -161,30 +181,30 @@ def _straightened(boxes: tuple[TextBox, ...], angle: float, image: PageImage) ->
     return tuple(replace(box, box=(*brought_in(*box.box[:2]), *brought_in(*box.box[2:]))) for box in boxes)
 
 
-def _laid_out(lines: Sequence[Line], scale: float) -> list[tuple[str, Box, float]]:
-    """Each line's text, box in pixels on the upright sheet, and confidence."""
+def _laid_out(lines: Sequence[Line], scale: float) -> list[_Piece]:
+    """Each line's text, as it lies on the upright sheet."""
     boxes, _ = _laid_out_with_pictures(lines, scale)
     return boxes
 
 
-def _laid_out_with_pictures(lines: Sequence[Line], scale: float) -> tuple[list[tuple[str, Box, float]], list[tuple[Picture, Box]]]:
-    """Each line's text, box in pixels on the upright sheet, and confidence; and each picture
-    with its box there."""
+def _laid_out_with_pictures(lines: Sequence[Line], scale: float) -> tuple[list[_Piece], list[tuple[Picture, Box]]]:
+    """Each line's text, as it lies on the upright sheet, and each picture with its box there, in pixels."""
     boxes = []
     pictures = []
     baseline: float = TOP
     for entry in lines:
         if isinstance(entry, Boxed):
             right = entry.x + FONT_SIZE / 2 * len(entry.text)
-            boxes.append((entry.text, (entry.x * scale, entry.top * scale, right * scale, entry.bottom * scale), entry.confidence))
+            box = (entry.x * scale, entry.top * scale, right * scale, entry.bottom * scale)
+            boxes.append(_Piece(entry.text, box, entry.confidence))
             continue
         line, confidence = (entry.line, entry.confidence) if isinstance(entry, Unsure) else (entry, CONFIDENT)
         if isinstance(line, Grid):
             grid = laid_out_grid(line, line.y if line.y is not None else baseline)
             padding = DETECTOR_PADDING * FONT_SIZE
             for text in (text for cell in grid.cells for text in cell.texts):
-                box = _box(text.x - padding, text.x + text.width + padding, text.baseline, FONT_SIZE, scale)
-                boxes.append((text.text, box, confidence))
+                box = _box(text.x, text.baseline, text.width, FONT_SIZE, scale, padding, text.turn)
+                boxes.append(_Piece(text.text, box, confidence, text.turn))
             baseline = grid.next_baseline
             continue
         if isinstance(line, Picture):
@@ -194,18 +214,31 @@ def _laid_out_with_pictures(lines: Sequence[Line], scale: float) -> tuple[list[t
         if isinstance(line, CheckBox):
             continue
         styled = line if isinstance(line, Styled) else Styled(line)
+        length = styled.size / 2 * len(styled.text)
+        if styled.turn:
+            assert styled.y is not None, "sideways text says where it starts"
+            box = _box(styled.x, styled.y, length, styled.size, scale, turn=styled.turn)
+            boxes.append(_Piece(styled.text, box, confidence, styled.turn))
+            continue
         baseline = styled.y if styled.y is not None else baseline
         if styled.text:
-            right = styled.x + styled.size / 2 * len(styled.text)
-            boxes.append((styled.text, _box(styled.x, right, baseline, styled.size, scale), confidence))
+            boxes.append(_Piece(styled.text, _box(styled.x, baseline, length, styled.size, scale), confidence))
         baseline += max(LINE_HEIGHT, styled.size * 1.4) if isinstance(line, Styled) else LINE_HEIGHT
     return boxes, pictures
 
 
-def _box(left: float, right: float, baseline: float, size: float, scale: float) -> Box:
-    """The box a detector draws around text from `left` to `right` on the baseline, in points,
-    as pixels `scale` to a point: about one and a half times the font size tall."""
-    return left * scale, (baseline - 1.1 * size) * scale, right * scale, (baseline + 0.4 * size) * scale
+def _box(x: float, y: float, length: float, size: float, scale: float, padding: float = 0.0, turn: Turn = 0) -> Box:
+    """The box a detector draws around text `length` points long, from (x, y) on its baseline, or from
+    there up the page when `turn` is 90, or down it when 270, as pixels `scale` to a point: about one
+    and a half times the font size across the line, and `padding` points past each of its ends."""
+    before, after, over, under = -padding, length + padding, 1.1 * size, 0.4 * size
+    if turn == 90:
+        box = x - over, y - after, x + under, y - before
+    elif turn == 270:
+        box = x - under, y + before, x + over, y + after
+    else:
+        box = x + before, y - over, x + after, y + under
+    return box[0] * scale, box[1] * scale, box[2] * scale, box[3] * scale
 
 
 class FakePictures:

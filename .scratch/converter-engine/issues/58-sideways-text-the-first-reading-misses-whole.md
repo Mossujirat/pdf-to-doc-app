@@ -19,3 +19,11 @@
 - Whether a real file shows this. Ticket 29's check on the samples may tell.
 - Whether ink in an empty cell that is taller than wide is a sure enough sign.
 - Whether to mark such a cell instead of reading it, so that the reader is at least warned.
+
+## Comments
+
+**2026-12-30, from ticket 29's check on the samples**
+
+- **This fault was not seen.** Every upright OCR page of the four samples was read turned both ways. No page held sideways text that its first reading showed nothing of.
+- **A turned reading can miss lines too.** On one page of the 110-page contract, two lines of a three-line sideways header were found by neither the first reading nor the one turned the right way. Nothing in the output says so. The detector misses them, not the thresholds: neither reading had a box there. The page read turned the *other* way did have boxes over both lines, with junk in them, so a box found there could tell that a line was missed.
+- **A short sideways text of one or two letters is not taken** from a turned reading, as upright numbers of two digits look the same there. It stays as first read, marked if it was read unsurely.

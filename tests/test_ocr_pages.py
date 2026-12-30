@@ -294,13 +294,14 @@ def page_turns(engine: FakeEngine) -> list[int]:
     return [image.turn for image in engine.images if {image.width, image.height} == {page.width, page.height}]
 
 
-def test_an_upright_page_with_a_little_sideways_text_is_not_turned() -> None:
-    # Two column headers set sideways, among lines that run across the page.
+def test_an_upright_page_with_a_little_sideways_text_is_not_taken_for_a_sideways_page() -> None:
+    # Two column headers set sideways, among lines that run across the page: read again turned for
+    # their sake alone (see `test_sideways_text`), the page still gives its lines as they stand.
     engine = FakeEngine(Sideways(["เดือนที่ดำเนินการ", "ร้อยละของผลผลิต"], 90, shown=PRICE_SCHEDULE))
 
     result = convert(pdf(Scan(PRICE_SCHEDULE, dpi=50)), ocr=engine)
 
-    assert page_turns(engine) == [0]
+    assert page_turns(engine) == [0, 90]
     assert markdown_pages(result)[0].startswith(PRICE_SCHEDULE[0])
 
 
