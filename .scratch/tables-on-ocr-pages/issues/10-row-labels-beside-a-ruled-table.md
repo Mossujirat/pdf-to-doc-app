@@ -2,7 +2,7 @@
 
 **Parent:** Tables on OCR pages spec, in this feature folder.
 
-**Status:** done
+**Status:** ready-for-human
 
 **Blocked by:** none
 
@@ -60,6 +60,8 @@ Right-hand text needs only to be level and to fit in its row, once the left side
 
 ## At the release
 
+The work is done. The status stays `ready-for-human` until then, as the known limitation still points here.
+
 - [ ] Drop the known limitation that points to this ticket in `releases.py`, and write the entry together with converter-engine ticket 56's.
 
 ## Comments
@@ -103,3 +105,11 @@ Right-hand text needs only to be level and to fit in its row, once the left side
 - **Known limits:**
   - A wrapped label keeps a line break where its first line ends well short of the rules, as in any cell. 3 labels on the samples do.
   - On text pages, PyMuPDF finds no ruled table of a single column, so one stays as lines, as before.
+
+**2026-12-30, fixed after the review of PR #42**
+
+- **A paragraph under the shorter of two tables side by side** went into their cells, and on text pages was split among them. Such text must now fit in its column, be no part of a line that runs on past the shorter table's sides, and be no paragraph; or else the tables stay apart.
+- **Across an incomplete table,** a table took labels, or joined another. Neither happens now.
+- **A header printed down the page** beside a table kept all its labels, or all its shares, outside. Only the header stays outside now.
+- **A cell merged down several rows** could keep every label outside, when a heading within the sheet lay beside its first row.
+- **Two shares in one row** were run together. The right-hand column now keeps every line break.

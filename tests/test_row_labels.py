@@ -2,6 +2,7 @@
 keeps each item's name with its amounts. The same on scans, on pages whose text layer cannot be
 trusted and on text pages."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -139,14 +140,14 @@ def test_tables_side_by_side_on_the_same_rows_are_one_table_with_its_names(page_
     rates = ruled(("1", "3,000"), ("2", "2,000"), width=80, x=215, y=y + ROW)
     amounts = ruled(("งวดที่ 1", "รวม"), ("18,000", "36,000"), ("24,000", "48,000"), ("42,000", "84,000"), width=70, x=390, y=y)
     names = level_with(
-        y, (0, 72, "ค่าตอบแทน"), (0, 219, "จำนวนคน"), (0, 299, "ต่อเดือน"), (1, 72, "หัวหน้าโครงการ"), (2, 72, "นักวิจัยร่วม"), (3, 72, "รวมค่าตอบแทน")
+        y, (0, 72, "ค่าตอบแทนนักวิจัย"), (0, 219, "จำนวนคน"), (0, 299, "ต่อเดือน"), (1, 72, "หัวหน้าโครงการ"), (2, 72, "นักวิจัยร่วม"), (3, 72, "รวมค่าตอบแทน")
     )
 
     page = markdown(page_kind, [ABOVE, *names, rates, amounts, Styled(BELOW, y=y + 6 * ROW)])
 
     assert page == (
         f"{ABOVE}\n\n"
-        "| ค่าตอบแทน | จำนวนคน | ต่อเดือน | งวดที่ 1 | รวม |\n"
+        "| ค่าตอบแทนนักวิจัย | จำนวนคน | ต่อเดือน | งวดที่ 1 | รวม |\n"
         "| --- | --- | --- | --- | --- |\n"
         "| หัวหน้าโครงการ | 1 | 3,000 | 18,000 | 36,000 |\n"
         "| นักวิจัยร่วม | 2 | 2,000 | 24,000 | 48,000 |\n"
@@ -169,6 +170,57 @@ def test_names_under_a_paragraph_that_runs_across_the_page_are_the_tables(page_k
     page = markdown(page_kind, [*INTRODUCTION, budget(COSTS[0], heading="รายการ"), BELOW])
 
     assert page == f"{' '.join(INTRODUCTION)}\n\n{COSTS_TABLE.rsplit(chr(10), 2)[0]}\n\n{BELOW}"
+
+
+def test_a_title_over_the_headings_of_the_shorter_table_leaves_them_in_their_columns(page_kind: str) -> None:
+    # As wide as the headings under it, and as near to them as a paragraph's lines are.
+    y = TOP + 60
+    rates = ruled(("1", "3,000"), ("2", "2,000"), width=80, x=72, y=y + ROW)
+    amounts = ruled(("งวดที่ 1", "รวม"), ("18,000", "36,000"), ("24,000", "48,000"), width=70, x=300, y=y)
+    headings = level_with(y, (-1, 76, "ค่าตอบแทนรายเดือนที่จ่าย"), (0, 76, "จำนวนคน"), (0, 156, "ต่อเดือน"))
+
+    page = markdown(page_kind, [ABOVE, *headings, rates, amounts, Styled(BELOW, y=y + 6 * ROW)])
+
+    assert "| จำนวนคน | ต่อเดือน | งวดที่ 1 | รวม |\n| --- | --- | --- | --- |\n| 1 | 3,000 | 18,000 | 36,000 |" in page
+
+
+def test_two_shares_in_one_row_are_not_run_together(page_kind: str) -> None:
+    page = markdown(page_kind, [ABOVE, with_shares(budget(*COSTS), "%", "", "", "12.50\n40.00"), BELOW])
+
+    assert "| รวมทั้งสิ้น | 15,000 | 41,000 | 12.50<br>40.00 |" in page
+
+
+def test_a_heading_beside_a_cell_merged_down_several_rows_keeps_its_place(page_kind: str) -> None:
+    # The unit lies midway down its three rows, level with none of their names but the second.
+    sheet = Grid(
+        rows=(
+            (beside("รายการ"), "รวม", "หน่วย"),
+            (beside("ค่าใช้จ่ายทางตรง"), "", Cell("\nบาท", rowspan=3)),
+            (beside("ค่าวัสดุ"), "100"),
+            (beside("ค่าเดินทาง"), "200"),
+        ),
+        widths=(200, 90, 90),
+    )
+
+    page = markdown(page_kind, [ABOVE, sheet, BELOW])
+
+    assert '<tr><td>รายการ</td><td>รวม</td><td>หน่วย</td></tr>\n<tr><td>ค่าใช้จ่ายทางตรง</td><td></td><td rowspan="3">บาท</td></tr>' in page
+    assert "<tr><td>ค่าวัสดุ</td><td>100</td></tr>\n<tr><td>ค่าเดินทาง</td><td>200</td></tr>" in page
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_header_printed_down_the_page_is_no_part_of_the_table_beside_it(side: str) -> None:
+    # Level with a row, as its middle is, and taller than any: only OCR boxes text so.
+    grid = with_shares(budget(*COSTS), "%", "", "", "12.50")
+    down_the_side = Boxed("เอกสารปกปิด", x=40 if side == "left" else 525, top=TOP - 28, bottom=TOP + 78, confidence=0.99)
+
+    [page] = page_texts(
+        convert(pdf(scanned([grid], seed=1)), ocr=FakeEngine([grid, down_the_side])).output.decode("utf-8")
+    )
+
+    assert "| รายการ | ปีที่ 1 | รวม | % |\n| --- | --- | --- | --- |\n| ค่าวัสดุสำนักงาน | 10,000 | 30,000 |  |" in page
+    assert "| รวมทั้งสิ้น | 15,000 | 41,000 | 12.50 |" in page
+    assert "เอกสารปกปิด" in re.sub(r"(?m)^\|.*$", "", page)
 
 
 # Text beside a table that stays outside it
@@ -240,6 +292,84 @@ def test_a_paragraph_that_runs_beside_a_table_with_names_is_no_column_of_it(page
     assert "| รายการ | ปี | รวม |\n| --- | --- | --- |\n| ค่าวัสดุ | 100 | 300 |\n| ค่าเดินทาง | 50 | 110 |" in page
 
 
+# The rest of a column's text under its table: lines within the table's width, and lines past it.
+NARROW = ("The grantee reports to", "the funder each month", "keeping the receipts", "for audit until the", "project has finished")
+WIDE = tuple(f"{line} {line}" for line in NARROW)
+
+
+@pytest.mark.parametrize("longer_by", [1, 5], ids=["one row longer", "five rows longer"])
+@pytest.mark.parametrize("lines", [NARROW, WIDE], ids=["as wide as the table", "wider"])
+def test_a_paragraph_under_the_shorter_of_two_tables_is_in_no_cell(page_kind: str, lines: tuple[str, ...], longer_by: int) -> None:
+    # Its lines are as far apart as the tables' rows, and level with those of the longer one.
+    y = TOP + 40
+    longer = ruled(*((f"{row}", f"{row}0") for row in range(1, 4 + longer_by)), width=50, x=60, y=y)
+    shorter = ruled(("ปี", "งบ"), ("2568", "50"), ("2569", "70"), width=90, x=190, y=y)
+    under = level_with(y, *((row, 194, text) for row, text in enumerate(lines, 3)))
+
+    page = markdown(page_kind, [ABOVE, longer, shorter, *under, Styled(BELOW, y=y + 10 * ROW)])
+
+    in_cells = "".join(line for line in page.splitlines() if line.startswith("|"))
+    assert not re.search("[a-z]", in_cells)
+    assert " ".join(lines) in " ".join(page.split())
+
+
+def test_a_note_across_the_columns_of_the_shorter_of_two_tables_is_in_no_cell(page_kind: str) -> None:
+    y = TOP + 40
+    longer = ruled(("ที่", "คน"), ("1", "10"), ("2", "20"), ("3", "30"), width=50, x=60, y=y)
+    shorter = ruled(("ปี", "งบ"), ("2568", "50"), ("2569", "70"), width=90, x=190, y=y)
+
+    page = markdown(page_kind, [ABOVE, longer, shorter, *level_with(y, (3, 194, "ดูอัตราในภาคผนวก")), Styled(BELOW, y=y + 6 * ROW)])
+
+    assert "| ปี | งบ |\n| --- | --- |\n| 2568 | 50 |\n| 2569 | 70 |\n\n" in page
+
+
+def test_a_paragraph_beside_a_table_is_told_with_a_header_printed_down_the_page() -> None:
+    # The header's box is as tall as all of the paragraph's lines, and its middle above theirs.
+    y = TOP + ROW
+    lines = [paragraph(72, y), ruled(("ปี", "งบ"), ("2568", "50"), width=60, x=380, y=y)]
+    down_the_side = Boxed("เอกสารปกปิด", x=40, top=TOP - 90, bottom=TOP + 70, confidence=0.99)
+
+    [page] = page_texts(
+        convert(pdf(scanned(lines, seed=1)), ocr=FakeEngine([*lines, down_the_side])).output.decode("utf-8")
+    )
+
+    assert "| ปี | งบ |\n| --- | --- |\n| 2568 | 50 |" in page
+
+
+def misread_amounts() -> tuple[list[BudgetLine], list[BudgetLine | Boxed]]:
+    """A sheet of names and two blocks of amounts, and what the engine reads: a box that runs through
+    the rule between two amounts of the first block, which makes that table incomplete."""
+    y = TOP + 40
+    names = level_with(y, (0, 72, "รายการ"), (1, 72, "ค่าวัสดุ"), (2, 72, "ค่าเดินทาง"))
+    first = ruled(("ปีที่ 1", "ปีที่ 2"), ("100", "200"), ("", ""), width=60, x=180, y=y)
+    second = ruled(("ปีที่ 3", "รวม"), ("300", "600"), ("30", "60"), width=60, x=360, y=y)
+    baseline = y + FIRST_LINE + 2 * ROW
+    through = Boxed("10 บาทถ้วน 20 บาท", x=190, top=baseline - 18, bottom=baseline + 6, confidence=0.99)
+    drawn: list[BudgetLine] = [ABOVE, *names, first, second]
+    return drawn, [*drawn, through]
+
+
+def test_names_beside_an_incomplete_table_are_not_those_of_the_table_after_it() -> None:
+    drawn, read = misread_amounts()
+
+    [page] = page_texts(convert(pdf(scanned(drawn, seed=1)), ocr=FakeEngine(read)).output.decode("utf-8"))
+
+    assert "[ตารางอาจไม่สมบูรณ์]" in page
+    assert "| ปีที่ 3 | รวม |\n| --- | --- |\n| 300 | 600 |\n| 30 | 60 |" in page
+
+
+def test_tables_on_either_side_of_an_incomplete_one_stay_apart() -> None:
+    drawn, read = misread_amounts()
+    before = ruled(("ที่", "คน"), ("1", "2"), ("3", "4"), width=40, x=72, y=TOP + 40)
+    drawn, read = [ABOVE, before, *drawn[4:]], [ABOVE, before, *read[4:]]
+
+    [page] = page_texts(convert(pdf(scanned(drawn, seed=1)), ocr=FakeEngine(read)).output.decode("utf-8"))
+
+    assert "[ตารางอาจไม่สมบูรณ์]" in page
+    assert "| ที่ | คน |\n| --- | --- |" in page
+    assert "| ปีที่ 3 | รวม |\n| --- | --- |" in page
+
+
 def test_text_beside_one_row_only_stays_outside_the_table(page_kind: str) -> None:
     # Half of the table's two rows, but one line can be level with a row by chance.
     page = markdown(page_kind, [ABOVE, budget(("รวมทั้งสิ้น", "15,000", "41,000"), heading=""), BELOW])
@@ -280,18 +410,6 @@ def test_shares_beside_a_table_with_no_names_stay_outside_it(page_kind: str) -> 
     page = markdown(page_kind, [ABOVE, ruled(("ปี", "งบ"), ("2568", "50"), width=70, x=72, y=y), *shares, Styled(BELOW, y=y + 5 * ROW)])
 
     assert "| ปี | งบ |\n| --- | --- |\n| 2568 | 50 |" in page
-
-
-def test_a_header_printed_down_the_page_beside_the_shares_is_no_share() -> None:
-    # Level with a row, as its middle is, and taller than any: only OCR boxes text so.
-    grid = with_shares(budget(*COSTS), "%", "", "", "12.50")
-    down_the_side = Boxed("เอกสารปกปิด", x=525, top=TOP - 28, bottom=TOP + 78, confidence=0.99)
-
-    [page] = page_texts(
-        convert(pdf(scanned([grid], seed=1)), ocr=FakeEngine([grid, down_the_side])).output.decode("utf-8")
-    )
-
-    assert COSTS_TABLE in page
 
 
 def test_a_name_boxed_together_with_its_amount_leaves_every_name_outside() -> None:

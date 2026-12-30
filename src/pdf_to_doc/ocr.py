@@ -420,18 +420,24 @@ def _ocr_page(
         reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
         whole: list[Grid] = []
         incomplete: list[list[TextBox]] = []
+        incomplete_areas: list[Box] = []
         # Rules round no text, such as the printed dots of a watermark, make no table.
         for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
             stray = [box for box in outside if _centred_in(box, grid.box)]
             if stray or any(_through_a_rule(box, cell, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
                 outside = _without(outside, stray)
                 incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
+                incomplete_areas.append(grid.box)
             else:
                 whole.append(grid)
         for part_rules in rules.parts:
             taken, outside = _part_ruled(part_rules, outside, unit, reach)
             incomplete.append(taken)
-        grids, in_cells, outside = with_row_labels(whole, in_cells, outside, unit / _BOX_HEIGHT_PER_FONT_SIZE)
+            if taken:
+                x0, top, x1, bottom = part_rules.box
+                incomplete_areas.append((x0, top, x1, max(bottom, *(box.box[3] for box in taken))))
+        size = unit / _BOX_HEIGHT_PER_FONT_SIZE
+        grids, in_cells, outside = with_row_labels(whole, in_cells, outside, size, incomplete_areas)
         pixels = _pixels(image)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
