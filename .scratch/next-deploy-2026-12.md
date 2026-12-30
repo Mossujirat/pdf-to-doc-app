@@ -1,6 +1,6 @@
 # The deploys of December 2026
 
-**Status:** both deployed. Production runs `d12116a` since 29 December. The rounds before are in `.scratch/next-deploy-2026-11.md`.
+**Status:** all three deployed. Production runs `ee25e29` since 30 December. The rounds before are in `.scratch/next-deploy-2026-11.md`.
 
 ## Deployed 2026-12-26
 
@@ -21,7 +21,7 @@ Production ran `24b8cf0` before it, since 11 November, and `3051620` after it.
 
 ## Deployed 2026-12-29
 
-Production runs `d12116a`.
+Production ran `d12116a` until the next day.
 
 | Ticket | PR | What it fixed |
 | --- | --- | --- |
@@ -35,8 +35,22 @@ Production runs `d12116a`.
 - **Branches:** the four merged branches were deleted locally and on GitHub.
 - **Checked again later that day:** `/health` answers `ok`, `/source-code` opens `d12116a`, and the what's-new page shows both releases.
 
+## Deployed 2026-12-30
+
+Production runs `ee25e29`.
+
+| Ticket | PR | What it fixed |
+| --- | --- | --- |
+| converter-engine 56 | #41 | lines near the edge of signed cards, and titles of forms, are removed as page furniture less often |
+| tables-on-ocr-pages 10 | #42 | row labels beside a ruled table are in the table, as are shares to its right and tables side by side |
+
+- **The release,** PR #43, worded and approved by the user, twice: the review found that the first wording promised more than the code does. The known limitation on tables that rule only their numbers is reworded, and points to the new tables ticket 11.
+- **Staging** passed its smoke test at `ee25e29` and was stopped. The synthetic `budget-sheet` went through it too, with a CER of 0.000 on the text page and 0.008 on the scan, in Markdown and DOCX.
+- **The smoke test's check "DOCX as written"** reads only the text outside tables, so it counts missing text in any file with a table. The two files it uses have none. Keep that in mind before adding a file to it.
+- **The counters before it** were empty: no conversion and no refusal since 29 December.
+- **Afterwards:** `/health` answers `ok`, `/source-code` opens `ee25e29`, and the what's-new page shows the release. `gmt`'s disk has 18 GB free, 81% used.
+
 ## The next deploy
 
-- **Converter-engine 56,** content near the edge still removed as page furniture, waits for the next piece of work, by the user's decision of 2026-12-29: it was never seen in a real file, and a deploy clears the counters. Its release entry is still to be written.
-- **Read the counters first,** for web-service ticket 17's question: do visitors' browsers send uploads that are refused, such as `upload: null origin`? They have been counting since 29 December.
+- **Read the counters first,** for web-service ticket 17's question: do visitors' browsers send uploads that are refused, such as `upload: null origin`? They have been counting since 30 December, as each deploy starts them again.
 - **Still open from the launch:** a file near 50 MB through Funnel, and Funnel on IPv6.

@@ -38,7 +38,7 @@
 - [x] Tickets 38, 44 and 47 no longer say "not deployed yet": they went live on 26 December.
 - [x] `docs/DEPLOY.md`: before a production deploy, the command for the logs gives the whole log with times, not its last 100 lines.
 
-**The deploy:** none after the merge. It goes out with the next piece of work, as nothing here was seen in a real file, and a deploy would clear the counters of refused uploads that have been counting since 29 December (web-service ticket 17).
+**The deploy:** none after the merge. It goes out with the next piece of work, as nothing here was seen in a real file, and a deploy would clear the counters of refused uploads that have been counting since 29 December (web-service ticket 17). It went live on 30 December, with tables ticket 10 (production `ee25e29`).
 
 ## Comments
 
