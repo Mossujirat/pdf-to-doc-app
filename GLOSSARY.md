@@ -92,6 +92,10 @@ _Avoid_: image page
 A page whose content is printed a quarter turn from the page, so a reader turns the page to read it, such as a wide table printed across a tall page. A page that the PDF itself turns upright when it is shown is not a sideways page.
 _Avoid_: rotated page, landscape page
 
+**Sideways text**:
+Text printed a quarter turn on a page that otherwise reads upright, such as column headers set sideways to keep a table's columns narrow, or a label beside several rows. Read either way, bottom to top or top to bottom, it belongs where it is printed: a header in its cell. A page whose whole content is printed so is a sideways page.
+_Avoid_: vertical text, rotated text
+
 **Upside-down page**:
 A page whose content is printed a half turn from the page, so a reader turns the page round to read it, such as a sheet fed into a scanner the wrong way round. A page that the PDF itself turns upright when it is shown is not an upside-down page, nor is an upright page with an upside-down stamp or line on it.
 _Avoid_: rotated page, inverted page
