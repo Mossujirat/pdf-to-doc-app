@@ -8,7 +8,7 @@ from itertools import pairwise
 from typing import Literal
 
 from pdf_to_doc.columns import Placed, printed_lines
-from pdf_to_doc.grids import Box, Grid, GridCell
+from pdf_to_doc.grids import Box, Grid, GridCell, overlap
 from pdf_to_doc.layout import CellLine, first_word_width
 
 Side = Literal["left", "right"]
@@ -134,7 +134,7 @@ class _Tables[P: Placed]:
             return None
         between = (left.box[2], rows[0], right.box[0], rows[-1])
         if any(_inside(text, between) for text in self._texts_outside()) or any(
-            _overlap(box, between) for box in self._tables_but(left, right)
+            overlap(box, between) for box in self._tables_but(left, right)
         ):
             return None
         shift = {id(left): 0, id(right): left.columns}
@@ -363,10 +363,6 @@ def _regular(grid: Grid) -> bool:
         len(lines := _grid_lines(grid, axis)) == counts[axis] + 1 and all(before < after for before, after in pairwise(lines))
         for axis in (0, 1)
     )
-
-
-def _overlap(box: Box, other: Box) -> bool:
-    return box[0] < other[2] and other[0] < box[2] and box[1] < other[3] and other[1] < box[3]
 
 
 def _inside(text: Placed, area: Box) -> bool:

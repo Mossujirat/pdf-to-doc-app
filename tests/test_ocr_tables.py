@@ -2,6 +2,7 @@
 and the text the engine reads is placed in the cells they make."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Literal
 
 import pytest
@@ -26,6 +27,7 @@ from generate import (
 )
 from markdown_reader import page_texts
 from pdf_builder import (
+    CELL_PADDING,
     FONT_SIZE,
     LEFT,
     LINE_HEIGHT,
@@ -254,6 +256,144 @@ def test_a_table_in_the_right_column_is_read_in_that_column_where_it_sits() -> N
     assert page == "\n\n".join(
         ["".join(left[0]), "".join(left[1]), "".join(above), "| ปี | งบประมาณ |\n| --- | --- |\n| 2568 | 50,000 |", "".join(below)]
     )
+
+
+# Rules that scan light
+
+LIGHT = 190  # a grey level well over the 160 that counts as ink
+
+
+def test_a_table_whose_rules_scan_light_comes_out_as_a_table() -> None:
+    light = replace(BUDGET, rule=LIGHT)
+    lines: list[str | Grid] = ["งบประมาณแยกตามปี", light, "ตามเงื่อนไขในสัญญา"]
+
+    pages = markdown_pages(lines, lines)
+
+    assert pages == [f"งบประมาณแยกตามปี\n\n{BUDGET_REFERENCE}\n\nตามเงื่อนไขในสัญญา"]
+
+
+def test_a_light_table_keeps_the_cells_of_its_shaded_header() -> None:
+    # Were a lighter grey taken for ink instead, the shading would be ink too, and hide the header's rules.
+    light = replace(PAYMENT_SCHEDULE, rule=150, shaded=217)
+
+    pages = markdown_pages([light], [light])
+
+    assert pages == [PAYMENT_SCHEDULE_REFERENCE]
+
+
+def test_a_light_table_keeps_a_column_narrower_than_a_line_is_tall() -> None:
+    # Its rules across are cut by rules down at both sides, and too short to be rules by themselves.
+    light = Grid(rows=(("1", "ค่าวัสดุ", "45,000"), ("2", "ค่าเดินทาง", "12,000")), widths=(18, 150, 100), rule=LIGHT)
+
+    pages = markdown_pages([light], [light])
+
+    assert pages == ["| 1 | ค่าวัสดุ | 45,000 |\n| --- | --- | --- |\n| 2 | ค่าเดินทาง | 12,000 |"]
+
+
+def test_a_light_table_with_a_line_running_out_of_it_is_still_a_table() -> None:
+    # Such as a line to sign on that starts at the table's edge: two rules a point apart, which scan as one.
+    light = Grid(rows=(("งวดที่", "งาน"), ("๑", "50,000")), widths=(100, 100), y=TOP, rule=LIGHT)
+    line = Grid(rows=(("",),), widths=(240,), x=LEFT + 200, y=TOP + 1.5 * (LINE_HEIGHT + CELL_PADDING), heights=((0, 1.0),), rule=LIGHT)
+
+    pages = markdown_pages([light, line], [light])
+
+    assert pages == ["| งวดที่ | งาน |\n| --- | --- |\n| ๑ | 50,000 |"]
+
+
+def test_a_light_table_is_found_on_a_page_that_has_a_dark_one_too() -> None:
+    lines: list[str | Grid] = ["ระยะเวลาของโครงการ", DATES, "งบประมาณแยกตามปี", replace(BUDGET, rule=LIGHT)]
+
+    pages = markdown_pages(lines, lines)
+
+    assert pages == [f"ระยะเวลาของโครงการ\n\n{DATES_REFERENCE}\n\nงบประมาณแยกตามปี\n\n{BUDGET_REFERENCE}"]
+
+
+def test_a_light_rule_missing_from_a_dark_table_is_put_back() -> None:
+    # Drawn over the light table, the dark one leaves out the rule between its columns under the header.
+    rows = (("งวดที่", "จำนวนเงิน"), ("๑", "50,000"), ("๒", "75,000"))
+    light = Grid(rows=rows, widths=(150, 150), y=TOP, rule=LIGHT)
+    dark = Grid(rows=(("", ""), (Cell("", colspan=2),), (Cell("", colspan=2),)), widths=(150, 150), y=TOP)
+
+    pages = markdown_pages([light, dark], [light])
+
+    assert pages == ["| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| ๑ | 50,000 |\n| ๒ | 75,000 |"]
+
+
+def test_a_dark_boxed_header_over_light_rows_is_the_header_of_their_table() -> None:
+    # The dark rules alone are those of an incomplete table.
+    rows = (("งวดที่", "จำนวนเงิน"), ("๑", "50,000"), ("๒", "75,000"))
+    light = Grid(rows=rows, widths=(150, 150), y=TOP, rule=LIGHT)
+    dark = Grid(rows=(("", ""),), widths=(150, 150), y=TOP)
+
+    pages = markdown_pages([light, dark], [light])
+
+    assert pages == ["| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| ๑ | 50,000 |\n| ๒ | 75,000 |"]
+
+
+@pytest.mark.parametrize(
+    "shaded",
+    [
+        Grid(rows=(("", ""),), widths=(150, 150), y=TOP, rule=145, shaded=168),
+        Grid(rows=(("",),), widths=(150,), y=TOP + LINE_HEIGHT + CELL_PADDING, rule=145, shaded=168),
+    ],
+    ids=["its header's", "a cell's"],
+)
+def test_a_dark_table_stays_when_the_light_search_misses_rules_of_it(shaded: Grid) -> None:
+    # The rules round the shading are dark enough for ink, but hardly darker than the shading itself.
+    # The light rules part the last six rows in two, so the table would have more cells with them,
+    # but not all its own.
+    rows = (("งวดที่", "จำนวนเงิน"), *((f"{number}", f"{number}0,000") for number in range(1, 9)))
+    light = Grid(rows=rows, widths=(150, 150), y=TOP, rule=LIGHT)
+    parted, whole = ("", ""), (Cell("", colspan=2),)
+    dark = Grid(rows=(*[parted] * 3, *[whole] * 6), widths=(150, 150), y=TOP, rule=145)
+
+    pages = converted(pdf(Scan([light, shaded, dark], dpi=300)), FakeEngine([light]))
+
+    assert pages == [
+        "<table>\n<tr><td>งวดที่</td><td>จำนวนเงิน</td></tr>\n<tr><td>1</td><td>10,000</td></tr>\n<tr><td>2</td><td>20,000</td></tr>\n"
+        + "".join(f'<tr><td colspan="2">{number} {number}0,000</td></tr>\n' for number in range(3, 9))
+        + "</table>"
+    ]
+
+
+def test_light_rules_that_make_no_whole_grid_show_an_incomplete_table() -> None:
+    header, *rows = boxed_header_table(TOP)
+    assert isinstance(header, Grid)
+    lines: list[Styled | Grid] = [replace(header, rule=LIGHT), *rows]
+
+    pages = markdown_pages(lines, lines)
+
+    assert pages == ["\n\n".join(["[ตารางอาจไม่สมบูรณ์]", *BOXED_HEADER_ROWS])]
+
+
+def test_light_marks_without_a_table_s_top_and_bottom_rules_make_no_table() -> None:
+    # A watermark printed in dots over the text: they line up in short strokes, which close off spaces
+    # here and there, drawn as boxes that go down the page like stairs. One stroke runs right across
+    # them and one right down, as on a real scan: each two rules a point apart, which scan as one.
+    stairs = Grid(
+        rows=tuple(tuple(Cell("", boxed=column in (row, row + 1)) for column in range(6)) for row in range(6)),
+        widths=(70,) * 6,
+        y=TOP,
+        rule=LIGHT,
+    )
+    row = LINE_HEIGHT + CELL_PADDING
+    across = Grid(rows=(("",),), widths=(420,), y=TOP + 3 * row, heights=((0, 1.0),), rule=LIGHT)
+    down = Grid(rows=(("",),), widths=(1,), x=LEFT + 210, y=TOP, heights=((0, 6 * row),), rule=LIGHT)
+    lines = [Styled(f"ข้อ {number} ผู้รับทุนต้องส่งรายงานความก้าวหน้าของโครงการ", y=TOP + (number - 1) * 40) for number in range(1, 5)]
+
+    pages = markdown_pages([stairs, across, down, *lines], lines)
+
+    assert pages == ["\n\n".join(line.text for line in lines)]
+
+
+def test_light_rules_round_no_text_make_no_table() -> None:
+    # Such as the joints of a brick wall in a photo.
+    empty = Grid(rows=(("", "", ""), ("", "", "")), widths=(120, 120, 120), rule=LIGHT)
+    lines: list[str | Grid] = ["ผู้รับทุนต้องส่งรายงานทุกหกเดือน", empty, "ตามเงื่อนไขในสัญญา"]
+
+    pages = markdown_pages(lines, lines)
+
+    assert pages == ["ผู้รับทุนต้องส่งรายงานทุกหกเดือน\n\nตามเงื่อนไขในสัญญา"]
 
 
 # Rules that do not make a table

@@ -913,6 +913,16 @@ RULED_TABLE_PAGES: list[tuple[list[str | Grid], str]] = [
         f"งบประมาณโครงการแยกตามหมวดรายจ่าย\n\n{COARSE_TABLE_REFERENCE}",
     ),
 ]
+
+
+def light_ruled(page: tuple[list[str | Grid], str], rule: int, shaded: int | None = None) -> tuple[list[str | Grid], str]:
+    """The page with its table's rules in this grey, and the table's header shaded in another."""
+    lines, reference = page
+    return [replace(line, rule=rule, shaded=shaded) if isinstance(line, Grid) else line for line in lines], reference
+
+
+# Two of them with rules that scan light.
+LIGHT_RULE_PAGES = [light_ruled(RULED_TABLE_PAGES[0], rule=190), light_ruled(RULED_TABLE_PAGES[1], rule=150, shaded=217)]
 RULED_TABLE_DOCUMENTS = (
     SyntheticDocument(
         name="ruled-table-scans",
@@ -920,6 +930,14 @@ RULED_TABLE_DOCUMENTS = (
         pages=tuple(
             SyntheticPage(lines=scanned(lines, seed=21 + number), reference=reference)
             for number, (lines, reference) in enumerate(RULED_TABLE_PAGES)
+        ),
+    ),
+    SyntheticDocument(
+        name="light-rule-table-scans",
+        font_file=SARABUN,
+        pages=tuple(
+            SyntheticPage(lines=scanned(lines, seed=26 + number), reference=reference)
+            for number, (lines, reference) in enumerate(LIGHT_RULE_PAGES)
         ),
     ),
     # The same pages on OCR pages that are not scans: rendered from the PDF, rules and all.
