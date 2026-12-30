@@ -60,7 +60,7 @@ Right-hand text needs only to be level and to fit in its row, once the left side
 
 ## At the release
 
-- [x] Drop the known limitation that points to this ticket in `releases.py`, and write the entry together with converter-engine ticket 56's.
+- [x] Write the entry in `releases.py` together with converter-engine ticket 56's. The known limitation that pointed here is reworded, not dropped, and points to ticket 11, which holds what is left (the user's decision, 2026-12-30).
 
 ## Comments
 
