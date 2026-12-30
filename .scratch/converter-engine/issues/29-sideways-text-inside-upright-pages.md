@@ -102,3 +102,12 @@ On the branch `fix/sideways-text-inside-upright-pages`.
 - **`pytest -m slow`:** 1 passed, run in the container only.
 - **The harness:** no broken page, and the same totals on both. OCR pages' character error rate is 0.0099 and 0.0087 on the two halves of the corpus it was run in.
 - **`corpus/degraded`** was not measured with the harness. The tests that read it passed.
+
+**2026-12-30, reviewed on PR #45**
+
+`/code-review` found two faults, and `/scrutinize` no more. Both were reproduced on made-up pages against `main`, and the user chose to fix both before the merge. Each has a test that failed before.
+
+- **Upright numbers one over another in one cell** could come out on one line, "11 12 13". A tall box of the first reading, read surely, counted as sideways text whatever it held. It now needs the same three characters, and characters for its length, as a line of the turned reading. Such a box no longer has the page read again either. Real PaddleOCR never read such numbers so: none of 358 boxes on made-up pages in 7 typefaces.
+- **A sideways note beside a paragraph, missed by the first reading,** cut the paragraph in two. It now comes after the paragraph it lies beside.
+- **The samples were not converted again,** as their permission covered the first check only. None of their upright pages had a tall box read surely, so the first fix changes nothing there. The second can move the 2 missed lines, if they lie beside a paragraph.
+- **Checks after the fixes, on Windows:** mypy clean, 1,056 fast tests passed and 1 skipped, 37 real-OCR tests passed, and the harness gives the same totals as before.

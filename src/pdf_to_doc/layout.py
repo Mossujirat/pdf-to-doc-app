@@ -204,7 +204,8 @@ class Row:
     # On an OCR page, how tall the engine's boxes in the row are, their median in points: the row's
     # own type, where `size` is the page's. None for a row from the text layer.
     box_height: float | None = None
-    # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them.
+    # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them,
+    # that comes after the paragraph it lies beside.
     stands_apart: bool = False
 
 
@@ -1165,7 +1166,11 @@ def _group_rows(page: PageRows, line_gap: float) -> list[list[Row]]:
     # Where full lines end, assuming the side margins match.
     right_edge = page.width - min((row.x0 for row in rows if not row.stands_apart), default=0.0)
     groups: list[list[Row]] = []
+    waiting: list[list[Row]] = []  # rows that stand apart, until the paragraph they lie beside ends
     for row in rows:
+        if row.stands_apart:
+            waiting.append([row])
+            continue
         # A paragraph never runs across a table that starts between two of its rows, under them;
         # beside a table in the next column, it carries on.
         table_between = bool(groups) and any(
@@ -1174,8 +1179,9 @@ def _group_rows(page: PageRows, line_gap: float) -> list[list[Row]]:
         if groups and not table_between and _continues(groups[-1], row, page, right_edge, line_gap):
             groups[-1].append(row)
         else:
-            groups.append([row])
-    return groups
+            groups += [*waiting, [row]]
+            waiting = []
+    return groups + waiting
 
 
 def _continues(group: list[Row], row: Row, page: PageRows, right_edge: float, line_gap: float) -> bool:
@@ -1200,7 +1206,6 @@ def _continues(group: list[Row], row: Row, page: PageRows, right_edge: float, li
         and not indented
         and not in_columns
         and not row.starts_block
-        and not (previous.stands_apart or row.stands_apart)
         and not _starts_new_item(row, previous, in_list_item, right_edge)
     )
 

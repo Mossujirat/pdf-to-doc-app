@@ -298,15 +298,17 @@ def _with_sideways_text(engine: OcrEngine, image: PageImage, boxes: tuple[TextBo
     page is read again, turned the way such text reads, as that also finds lines the first reading
     missed; both ways when it shows both. Of a turned reading, only the lines it read surely are
     taken, where the first reading had nothing, or read what it had there clearly less surely. Text
-    read surely at first stays as it is, but its lines are ordered as they are read.
+    read surely at first stays as it is, but its lines are ordered as they are read; unless it is as
+    short as upright characters in a tall box can be, which are left as they are.
     A page whose text mostly runs down it is a sideways page, left as `_sideways_turn` left it."""
     if _runs_down(boxes):
         return boxes
     tall = [
         box for box in boxes if _height(box) >= _TURNED_BY_THE_ENGINE * _width(box) and _letters(box) >= _SIDEWAYS_CHARACTERS
     ]
-    runs_down = [box for box in tall if box.confidence >= _SURE_SIDEWAYS]
-    turns = [turn for turn, shown in ((90, len(runs_down) < len(tall)), (270, bool(runs_down))) if shown]
+    runs_down = [box for box in tall if _surely_sideways(box)]
+    may_run_up = any(box.confidence < _SURE_SIDEWAYS for box in tall)
+    turns = [turn for turn, shown in ((90, may_run_up), (270, bool(runs_down))) if shown]
     boxes = tuple(_sideways(box, 270) if any(box is other for other in runs_down) else box for box in boxes)
     for turn in turns:
         boxes = _with_lines_read_turned(boxes, _sideways_lines(engine, image, turn))
@@ -328,11 +330,12 @@ def _sideways_lines(engine: OcrEngine, image: PageImage, turn: int) -> list[_Sid
     ]
 
 
-def _surely_sideways(line: _SidewaysBox) -> bool:
-    """Whether a line read across the turned page is sideways text, read surely, and not upright
-    characters that stand one over another."""
-    along = _height(line) / _width(line)
-    return line.confidence >= _SURE_SIDEWAYS and _letters(line) >= max(_SIDEWAYS_LINE_CHARACTERS, _CHARACTERS_ALONG * along)
+def _surely_sideways(line: TextBox) -> bool:
+    """Whether a tall box, or a line read across the turned page, is sideways text, read surely, and
+    not upright characters that stand one over another."""
+    letters = _letters(line)
+    enough = letters >= _SIDEWAYS_LINE_CHARACTERS and letters * _width(line) >= _CHARACTERS_ALONG * _height(line)
+    return line.confidence >= _SURE_SIDEWAYS and enough
 
 
 def _with_lines_read_turned(boxes: tuple[TextBox, ...], lines: list[_SidewaysBox]) -> tuple[TextBox, ...]:
@@ -580,8 +583,9 @@ def _ocr_page(
                 replace(_row([box], scale, size), stands_apart=True) for box in missed if _nearest(parts, box) == number
             ]
             part_rows.sort(key=lambda row: row.y0)
-            if len(parts) > 1 and part_rows:
-                part_rows[0] = replace(part_rows[0], starts_block=True)
+            first = next((index for index, row in enumerate(part_rows) if not row.stands_apart), None)
+            if len(parts) > 1 and first is not None:
+                part_rows[first] = replace(part_rows[first], starts_block=True)
             rows += part_rows
         in_tables = tuple(_row(line, scale, size) for line in [*cell_lines, *table_lines])
         return _LaidOut(tuple(rows), tables, incomplete_tables, size, in_tables)

@@ -9,7 +9,7 @@ from fake_ocr import FakeEngine, Unsure
 from generate import SIDEWAYS_HEADERS_REFERENCE, scanned, sideways_headers_page
 from markdown_reader import page_texts
 from pdf_builder import TOP, Grid, Line, Styled, Turn, pdf
-from test_ocr_pages import page_turns
+from test_ocr_pages import THAI_LEFT, THAI_RIGHT, page_turns, two_columns
 
 from pdf_to_doc import convert
 from pdf_to_doc.layout import Box, turned_box
@@ -70,6 +70,38 @@ def test_sideways_text_outside_a_table_that_the_first_reading_missed_leaves_the_
     page = markdown_page(lines, FakeEngine(lines, misses=["ฉบับร่างเพื่อพิจารณา"]))
 
     assert page == "\n\n".join(["".join(BODY[:2]), "ฉบับร่างเพื่อพิจารณา", "".join(BODY[3:]), "สำเนาคู่ฉบับ"])
+
+
+PARAGRAPH = [
+    "ผู้รับทุนต้องส่งรายงานความก้าวหน้าทุกหกเดือนต่อผู้ให้ทุน",
+    "พร้อมเอกสารการเงินที่ผู้มีอำนาจรับรองแล้วทุกครั้งที่ส่งงาน",
+    "และต้องเก็บหลักฐานไว้ให้ตรวจสอบได้ไม่น้อยกว่าห้าปีนับแต่",
+    "วันสิ้นสุดโครงการ",
+]
+
+
+def test_sideways_text_the_first_reading_missed_beside_a_paragraph_comes_after_it() -> None:
+    # Its middle lies level with the middle of the paragraph.
+    note = Styled("ฉบับร่างเพื่อพิจารณา", size=12, x=50, y=TOP + 80, turn=90)
+    lines: list[str | Styled] = [*PARAGRAPH, "", BODY[0], note, Styled("สำเนาคู่ฉบับ", size=12, x=50, y=500, turn=90)]
+
+    page = markdown_page(lines, FakeEngine(lines, misses=[note.text]))
+
+    assert page == "\n\n".join(["".join(PARAGRAPH), note.text, BODY[0], "สำเนาคู่ฉบับ"])
+
+
+def test_sideways_text_the_first_reading_missed_over_a_column_does_not_join_it_to_the_one_before() -> None:
+    top = TOP + 100
+    left = [f"1. {THAI_LEFT[0]}", *THAI_LEFT[1:]]  # an item's later lines may start further right
+    # Beside the head of the right column, its middle over the column's first line.
+    note = Styled("ฉบับร่างเพื่อพิจารณา", size=12, x=530, y=top + 40, turn=90)
+    engine = FakeEngine(
+        [*two_columns(left, THAI_RIGHT, y=top), note, Styled("สำเนาคู่ฉบับ", size=12, x=50, y=700, turn=90)], misses=[note.text]
+    )
+
+    page = markdown_page(BODY, engine)
+
+    assert page.split("\n\n")[:3] == [f"- {''.join(left)}", note.text, "".join(THAI_RIGHT)]
 
 
 def test_sideways_text_that_reads_no_better_turned_stays_as_first_read() -> None:
@@ -133,6 +165,16 @@ def test_upright_numbers_are_never_taken_for_sideways_text(first: list[TextBox],
 
     assert turned.text not in page
     assert page == markdown_page(BODY, Rereading(BODY, {0: [JUNK, *first]}))
+
+
+def test_upright_numbers_read_surely_in_tall_boxes_keep_their_lines() -> None:
+    lines = [Grid(rows=(("ที่", "รายการ", "บาท"), ("", "ค่าเดินทาง", "5")), widths=(60, 200, 60))]
+    # One over another in the empty cell, in a narrow type.
+    numbers = [TextBox(text, (95, top, 100, top + 8), 0.99) for text, top in (("11", 116), ("12", 125), ("13", 134))]
+    engine = Rereading(lines, {0: numbers})
+
+    assert "| 11<br>12<br>13 | ค่าเดินทาง | 5 |" in markdown_page(lines, engine)
+    assert page_turns(engine) == [0]
 
 
 def test_a_box_over_two_lines_stays_marked_when_only_one_of_them_reads_surely_turned() -> None:
