@@ -25,7 +25,8 @@ from typing import Any, NamedTuple, get_args
 import cv2
 import numpy as np
 
-from pdf_to_doc.ocr import Box, Language, OcrEngine, PageImage, TextBox
+from pdf_to_doc.layout import Box
+from pdf_to_doc.ocr import Language, OcrEngine, PageImage, TextBox
 from pdf_to_doc.ocr_models import DETECTOR, LAYOUT, THAI_RECOGNISER, model_path, models_folder
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, PictureLabel
 

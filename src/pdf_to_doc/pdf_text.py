@@ -1,13 +1,13 @@
 """Reads the text layer of PDF pages: printed rows, and ruled tables with their cells."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import median
 from typing import Any
 
 import pymupdf
 
 from pdf_to_doc.grids import Grid, GridCell
-from pdf_to_doc.layout import EDGE_BAND, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row
+from pdf_to_doc.layout import EDGE_BAND, Box, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row, set_among, turned_to_read
 from pdf_to_doc.pdf_images import placed_images
 from pdf_to_doc.row_labels import down_the_page, with_row_labels
 from pdf_to_doc.thai import is_thai
@@ -28,10 +28,11 @@ _GRID_TOLERANCE = 1.0
 # Lines whose baselines differ by less than this share of the font size are on one row.
 _BASELINE_TOLERANCE = 0.3
 
+# A printed line runs up or down the page when this much of its direction does: give or take 8 degrees.
+_QUARTER_TURN = 0.99
+
 # PyMuPDF's table finder otherwise prints a suggestion to install another package.
 pymupdf.no_recommend_layout()
-
-Box = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class _Char:
     size: float
     bold: bool
     line: int  # index of the printed line it belongs to
+    turn: int  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,11 @@ class _Word:
     @property
     def text(self) -> str:
         return "".join(char.text for char in self.chars)
+
+    @property
+    def turn(self) -> int:
+        """How far a reader turns the page clockwise to read it, as its characters have it."""
+        return self.chars[0].turn
 
     @property
     def box(self) -> Box:
@@ -144,11 +151,12 @@ def _words(index: int, line: dict[str, Any]) -> list[_Word]:
     """Split a printed line at spaces and wide gaps; spaces stay with the word before them."""
     words: list[list[_Char]] = []
     previous: _Char | None = None
+    turn = _turn(line)
     for span in line["spans"]:
         bold = _is_bold(span)
         for raw in span["chars"]:
             x0, y0, x1, y1 = raw["bbox"]
-            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index)
+            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index, turn)
             starts_word = (
                 previous is None
                 or (previous.text.isspace() and not char.text.isspace())
@@ -160,6 +168,15 @@ def _words(index: int, line: dict[str, Any]) -> list[_Word]:
                 words[-1].append(char)
             previous = char
     return [_Word(tuple(chars)) for chars in words]
+
+
+def _turn(line: dict[str, Any]) -> int:
+    """How far a reader turns the page clockwise to read the printed line: 90 when it runs up the page,
+    270 when it runs down it, and otherwise 0."""
+    _, down = line["dir"]
+    if abs(down) < _QUARTER_TURN:
+        return 0
+    return 90 if down < 0 else 270
 
 
 def _row(chars: list[_Char]) -> Row:
@@ -255,7 +272,24 @@ def _span(grid: list[float], start: float, end: float) -> int:
 
 
 def _cell_lines(words: list[_Word]) -> tuple[CellLine, ...]:
-    """A cell's printed lines, top to bottom, and where each sits.
+    """A cell's printed lines, in the order they are read, and where each sits. Sideways text is
+    laid out as it lies once turned to be read, and comes where the middle of it lies in the cell."""
+    across = _printed_lines([word for word in words if not word.turn], 0)
+    sideways = []
+    for turn in (90, 270):
+        if turned := [word for word in words if word.turn == turn]:
+            _, top, _, bottom = _around([word.box for word in turned])
+            sideways.append(((top + bottom) / 2, _printed_lines([_turned_word(word) for word in turned], turn)))
+    return tuple(set_among([(line.centre, line) for line in across], sideways)) if sideways else across
+
+
+def _turned_word(word: _Word) -> _Word:
+    """The word, each of its characters where it lies once the page is turned to read it."""
+    return _Word(tuple(replace(char, box=turned_to_read(char.box, char.turn)) for char in word.chars))
+
+
+def _printed_lines(words: list[_Word], turn: int) -> tuple[CellLine, ...]:
+    """The printed lines of a cell's words, all turned alike to be read, top to bottom.
 
     Words keep their own characters together, in the order they were printed.
     Words that a wide gap set apart, as a tab stop does, are joined with a space.
@@ -283,6 +317,7 @@ def _cell_lines(words: list[_Word]) -> tuple[CellLine, ...]:
                 x1=max(char.box[2] for char in chars),
                 centre=(min(char.box[1] for char in chars) + max(char.box[3] for char in chars)) / 2,
                 size=max(char.size for char in chars),
+                turn=turn,
             )
         )
     return tuple(cell_lines)

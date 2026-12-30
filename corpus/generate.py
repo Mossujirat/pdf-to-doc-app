@@ -28,6 +28,7 @@ from pdf_builder import (
     Scan,
     Spaced,
     Styled,
+    Turn,
     laid_out_grid,
     pdf,
     remapped,
@@ -790,6 +791,63 @@ SIDEWAYS_DOCUMENTS = (
     ),
 )
 
+
+def sideways_headers_page(turn: Turn) -> list[Line]:
+    """An upright page with a table of costs a year, whose column headers are set sideways to keep its
+    columns narrow, as is a label beside three of its rows: read by turning the page `turn` degrees
+    clockwise. Three headers are in Thai, two of them in two lines, and one in English."""
+
+    def sideways(text: str, rowspan: int = 1) -> Cell:
+        return Cell(text, rowspan=rowspan, turn=turn)
+
+    return [
+        "งบประมาณของโครงการแยกตามปี หน่วยเป็นพันบาท",
+        Grid(
+            rows=(
+                (
+                    "แผน",
+                    "ปีงบประมาณ",
+                    sideways("ค่าตอบแทนนักวิจัย\nและผู้ช่วยวิจัย"),
+                    sideways("ค่าใช้สอยทั่วไป"),
+                    sideways("ค่าวัสดุและอุปกรณ์\nสำนักงาน"),
+                    sideways("Equipment"),
+                ),
+                (sideways("งานวิจัย", 3), "ปีที่ 1", "120", "35", "18", "250"),
+                ("ปีที่ 2", "140", "42", "21", "80"),
+                ("ปีที่ 3", "160", "48", "24", "60"),
+                ("รวม", "ทั้งโครงการ", "420", "125", "63", "390"),
+            ),
+            widths=(50, 110, 60, 45, 60, 50),
+        ),
+        "ผู้รับทุนต้องใช้เงินตามหมวดที่ได้รับอนุมัติเท่านั้น",
+    ]
+
+
+SIDEWAYS_HEADERS_REFERENCE = (
+    "งบประมาณของโครงการแยกตามปี หน่วยเป็นพันบาท\n\n"
+    "<table>\n"
+    "<tr><td>แผน</td><td>ปีงบประมาณ</td><td>ค่าตอบแทนนักวิจัยและผู้ช่วยวิจัย</td><td>ค่าใช้สอยทั่วไป</td>"
+    "<td>ค่าวัสดุและอุปกรณ์สำนักงาน</td><td>Equipment</td></tr>\n"
+    '<tr><td rowspan="3">งานวิจัย</td><td>ปีที่ 1</td><td>120</td><td>35</td><td>18</td><td>250</td></tr>\n'
+    "<tr><td>ปีที่ 2</td><td>140</td><td>42</td><td>21</td><td>80</td></tr>\n"
+    "<tr><td>ปีที่ 3</td><td>160</td><td>48</td><td>24</td><td>60</td></tr>\n"
+    "<tr><td>รวม</td><td>ทั้งโครงการ</td><td>420</td><td>125</td><td>63</td><td>390</td></tr>\n"
+    "</table>\n\n"
+    "ผู้รับทุนต้องใช้เงินตามหมวดที่ได้รับอนุมัติเท่านั้น"
+)
+SIDEWAYS_HEADER_DOCUMENTS = (
+    SyntheticDocument(
+        name="sideways-headers",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(lines=sideways_headers_page(90), reference=SIDEWAYS_HEADERS_REFERENCE),
+            SyntheticPage(lines=sideways_headers_page(270), reference=SIDEWAYS_HEADERS_REFERENCE),
+            SyntheticPage(lines=scanned(sideways_headers_page(90), seed=43), reference=SIDEWAYS_HEADERS_REFERENCE),
+            SyntheticPage(lines=scanned(sideways_headers_page(270), seed=44), reference=SIDEWAYS_HEADERS_REFERENCE),
+        ),
+    ),
+)
+
 # Ruled tables as contracts and their attachments hold them, for tables on OCR pages.
 # Wrapped text fills its cell before it wraps, as Word wraps it.
 PAYMENT_SCHEDULE = Grid(
@@ -1397,6 +1455,7 @@ ALL_DOCUMENTS = (
     + PLACEHOLDER_DOCUMENTS
     + ROTATED_DOCUMENTS
     + SIDEWAYS_DOCUMENTS
+    + SIDEWAYS_HEADER_DOCUMENTS
     + UPSIDE_DOWN_DOCUMENTS
     + TWO_COLUMN_DOCUMENTS
     + RULED_TABLE_DOCUMENTS
