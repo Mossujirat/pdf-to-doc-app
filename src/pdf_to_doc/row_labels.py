@@ -142,7 +142,8 @@ class _Tables[P: Placed]:
             if not meets[0] <= row < meets[-1]
             for column, (x0, x1) in enumerate(pairwise(_grid_lines(shorter, 0)))
         ]
-        taken = {cell: texts for cell in unruled if (texts := [text for text in self._texts_outside() if _inside(text, cell.box)])}
+        loose = [text for text in self._texts_outside() if not self._down_the_page(text)]
+        taken = {cell: texts for cell in unruled if (texts := [text for text in loose if _inside(text, cell.box)])}
         if not all(
             self._level(texts, longer, cell.row) and all(self._fits(text, cell.box) for text in texts)
             for cell, texts in taken.items()

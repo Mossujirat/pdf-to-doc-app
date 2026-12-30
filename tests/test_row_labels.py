@@ -323,6 +323,38 @@ def test_a_note_across_the_columns_of_the_shorter_of_two_tables_is_in_no_cell(pa
     assert "| ปี | งบ |\n| --- | --- |\n| 2568 | 50 |\n| 2569 | 70 |\n\n" in page
 
 
+def test_text_printed_down_the_page_under_the_shorter_of_two_tables_is_in_no_cell() -> None:
+    y = TOP + 40
+    longer = ruled(*((f"{row}", f"{row}0") for row in range(1, 7)), width=50, x=60, y=y)
+    shorter = ruled(("ปี", "งบ"), ("2568", "50"), width=90, x=190, y=y)
+    middle = y + FIRST_LINE + 4 * ROW - 6  # level with the longer table's fifth row
+    stamp = Boxed("ลับ", x=200, top=middle - 40, bottom=middle + 40, confidence=0.99)
+
+    [page] = page_texts(
+        convert(pdf(scanned([longer, shorter], seed=1)), ocr=FakeEngine([longer, shorter, stamp])).output.decode("utf-8")
+    )
+
+    assert "| 1 | 10 | ปี | งบ |\n| --- | --- | --- | --- |\n| 2 | 20 | 2568 | 50 |\n| 3 | 30 |  |  |" in page
+    assert "ลับ" in re.sub(r"(?m)^\|.*$", "", page)
+
+
+def test_a_name_whose_dash_ocr_did_not_read_keeps_it() -> None:
+    drawn = budget(("ค่าวัสดุ", "", ""), ("- ค่ากระดาษ", "10", "30"), ("- ค่าหมึก", "5", "11"))
+    y = TOP + FIRST_LINE
+    amounts = replace(drawn, rows=tuple(("" if row else name, *cells) for row, (name, *cells) in enumerate(drawn.rows)))
+    # PaddleOCR boxes a dash with its line, and reads only the words.
+    names = [
+        Boxed(text, x=76, top=y + row * ROW - 18, bottom=y + row * ROW + 6, confidence=0.99)
+        for row, text in ((1, "ค่าวัสดุ"), (2, "ค่ากระดาษ"), (3, "ค่าหมึก"))
+    ]
+
+    [page] = page_texts(
+        convert(pdf(scanned([drawn], seed=1)), ocr=FakeEngine([amounts, *names])).output.decode("utf-8")
+    )
+
+    assert "| ค่าวัสดุ |  |  |\n| • ค่ากระดาษ | 10 | 30 |\n| • ค่าหมึก | 5 | 11 |" in page
+
+
 def test_a_paragraph_beside_a_table_is_told_with_a_header_printed_down_the_page() -> None:
     # The header's box is as tall as all of the paragraph's lines, and its middle above theirs.
     y = TOP + ROW

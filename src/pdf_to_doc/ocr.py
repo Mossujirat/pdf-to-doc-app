@@ -449,6 +449,10 @@ def _ocr_page(
         lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
         lines = [line for part_lines in lines_by_part for line in part_lines]
         lines_in_cells = {cell: printed_lines(tuple(boxes_in_cell)) for cell, boxes_in_cell in in_cells.items()}
+        # A row label can be an item of a list, as a line of the page can.
+        lines_in_cells |= {
+            cell: with_markers(printed) for cell, printed in lines_in_cells.items() if cell.column == 0 and not cell.ruled
+        }
         # The font size is told by the engine's boxes; a text-layer row's height is its own font's.
         cell_lines = [
             line

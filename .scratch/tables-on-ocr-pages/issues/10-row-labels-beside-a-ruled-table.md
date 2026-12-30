@@ -113,3 +113,6 @@ The work is done. The status stays `ready-for-human` until then, as the known li
 - **A header printed down the page** beside a table kept all its labels, or all its shares, outside. Only the header stays outside now.
 - **A cell merged down several rows** could keep every label outside, when a heading within the sheet lay beside its first row.
 - **Two shares in one row** were run together. The right-hand column now keeps every line break.
+- **Found by the second review:** text printed down the page under the shorter of two tables stopped the conversion with an error, and a label on a scan lost a dash or bullet that OCR did not read, which a line of the page gets back.
+- **The four samples again,** on the user's word: on every page the fixed rule gave the same tables, cell by cell, as the one checked against the page images. Nothing of them was kept.
+- **Random made-up pages,** 163,196 of them: the rule never failed, and no text was lost or doubled. The same run failed on 31 of 18,123 pages with the code that had the error.
