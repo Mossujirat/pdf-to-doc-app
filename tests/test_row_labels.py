@@ -6,13 +6,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import replace
 
+import pymupdf
 import pytest
 from docx.table import Table
 from docx_reader import cells, read_docx, runs
 from fake_ocr import Boxed, FakeEngine
 from generate import KAR_AS_KAM, scanned
 from markdown_reader import page_texts
-from pdf_builder import TOP, Cell, Grid, Styled, pdf, remapped
+from pdf_builder import SARABUN, TOP, Cell, Grid, Styled, pdf, remapped
 
 from pdf_to_doc import convert
 
@@ -336,6 +337,52 @@ def test_text_printed_down_the_page_under_the_shorter_of_two_tables_is_in_no_cel
 
     assert "| 1 | 10 | ปี | งบ |\n| --- | --- | --- | --- |\n| 2 | 20 | 2568 | 50 |\n| 3 | 30 |  |  |" in page
     assert "ลับ" in re.sub(r"(?m)^\|.*$", "", page)
+
+
+def test_short_words_printed_down_a_text_page_beside_a_table_are_no_names_of_it() -> None:
+    # A text page holds them word by word, each no taller than a row.
+    with pymupdf.open(stream=pdf([ABOVE, budget(*COSTS)]), filetype="pdf") as document:
+        document[0].insert_font(fontname="sarabun", fontfile=str(SARABUN))
+        document[0].insert_text((50, TOP + 110), "ลับ มาก ห้าม เผย แพร่", fontname="sarabun", fontsize=16, rotate=90)
+        source = document.tobytes()
+
+    [page] = page_texts(convert(source).output.decode("utf-8"))
+
+    assert COSTS_TABLE in page
+    assert "ลับ มาก ห้าม เผย แพร่" in re.sub(r"(?m)^\|.*$", "", page)
+
+
+def test_names_padded_with_spaces_up_to_the_rules_of_a_text_page_are_its_first_column() -> None:
+    # As a spreadsheet can write them: the spaces reach over the first amount.
+    padded = [(name + " " * 40, year, total) for name, year, total in COSTS]
+
+    [page] = page_texts(convert(pdf([ABOVE, budget(*padded)])).output.decode("utf-8"))
+
+    assert COSTS_TABLE in page
+
+
+def test_a_heading_midway_over_two_columns_of_the_shorter_table_is_in_one_cell() -> None:
+    # Its middle lies on the very line between them, to the pixel.
+    y = TOP + 40
+    longer = ruled(("ที่", "คน"), ("1", "10"), ("2", "20"), width=60, x=60, y=y)
+    shorter = ruled(("5", "6"), ("7", "8"), width=60, x=240, y=y + ROW)
+    heading = level_with(y, (0, 292.96, "ปี"))
+
+    [page] = page_texts(
+        convert(pdf(scanned([longer, shorter, *heading], seed=1)), ocr=FakeEngine([longer, shorter, *heading])).output.decode("utf-8")
+    )
+
+    assert page.count("ปี") == 1
+    assert "| 1 | 10 | 5 | 6 |" in page
+
+
+def test_a_number_read_joined_to_a_name_has_its_space_back() -> None:
+    drawn = budget(("(1) ค่าวัสดุ", "10", "30"), ("(2) ค่าเดินทาง", "5", "11"))
+    read = budget(("(1)ค่าวัสดุ", "10", "30"), ("(2)ค่าเดินทาง", "5", "11"))
+
+    [page] = page_texts(convert(pdf(scanned([drawn], seed=1)), ocr=FakeEngine([read])).output.decode("utf-8"))
+
+    assert "| (1) ค่าวัสดุ | 10 | 30 |\n| (2) ค่าเดินทาง | 5 | 11 |" in page
 
 
 def test_a_name_whose_dash_ocr_did_not_read_keeps_it() -> None:

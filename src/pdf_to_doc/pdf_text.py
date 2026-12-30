@@ -9,7 +9,7 @@ import pymupdf
 from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row
 from pdf_to_doc.pdf_images import placed_images
-from pdf_to_doc.row_labels import with_row_labels
+from pdf_to_doc.row_labels import down_the_page, with_row_labels
 from pdf_to_doc.thai import is_thai
 
 # PyMuPDF's defaults, except that a glyph with no Unicode mapping comes out as
@@ -55,8 +55,8 @@ class _Word:
 
     @property
     def box(self) -> Box:
-        boxes = [char.box for char in self.chars]
-        return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), self.baseline
+        """Where the word is seen: without the spaces after it."""
+        return _around([char.box for char in self.chars if not char.text.isspace()] or [char.box for char in self.chars])
 
     @property
     def start(self) -> float:
@@ -67,12 +67,16 @@ class _Word:
         return max(char.box[3] for char in self.chars)
 
     def centre_inside(self, box: Box) -> bool:
-        x0, y0, x1, y1 = self.box
+        x0, y0, x1, y1 = _around([char.box for char in self.chars])
         return _inside((x0 + x1) / 2, (y0 + y1) / 2, box)
 
     def starts_inside(self, box: Box) -> bool:
         first = self.chars[0].box
         return _inside((first[0] + first[2]) / 2, (first[1] + first[3]) / 2, box)
+
+
+def _around(boxes: list[Box]) -> Box:
+    return min(box[0] for box in boxes), min(box[1] for box in boxes), max(box[2] for box in boxes), max(box[3] for box in boxes)
 
 
 def _inside(x: float, y: float, box: Box) -> bool:
@@ -96,8 +100,17 @@ def text_rows(page: pymupdf.Page) -> PageRows:
         in_cells |= held
     if grids and words:
         size = median(char.size for word in words for char in word.chars)
-        labelled, in_cells, outside = with_row_labels(grids, in_cells, outside, size)
-        grids = list(labelled)
+        # Told by whole lines: a short word of a line printed down the page is no taller than others.
+        upright = {
+            index
+            for index, line in enumerate(lines)
+            if (boxes := [char["bbox"] for span in line["spans"] for char in span["chars"]])
+            and not down_the_page(_around(boxes), size)
+        }
+        down = [word for word in outside if word.chars[0].line not in upright]
+        across = [word for word in outside if word.chars[0].line in upright]
+        labelled, in_cells, outside = with_row_labels(grids, in_cells, across, size)
+        grids, outside = list(labelled), (*outside, *down)
     tables = tuple(_placed_table(grid, in_cells) for grid in grids)
     left_by_line: dict[int, list[_Char]] = {}
     for word in outside:

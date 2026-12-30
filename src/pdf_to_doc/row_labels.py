@@ -68,6 +68,12 @@ def with_row_labels[P: Placed](
     return tuple(tables.grids), tables.in_cells, tuple(tables.outside)
 
 
+def down_the_page(box: Box, size: float) -> bool:
+    """Whether text in the box is printed down the page, such as a header along its edge."""
+    x0, top, x1, bottom = box
+    return bottom - top > max(x1 - x0, _DOWN_THE_PAGE * size)
+
+
 class _Tables[P: Placed]:
     """The page's ruled tables, the text in their cells and the text outside them, as text is taken in."""
 
@@ -142,7 +148,7 @@ class _Tables[P: Placed]:
             if not meets[0] <= row < meets[-1]
             for column, (x0, x1) in enumerate(pairwise(_grid_lines(shorter, 0)))
         ]
-        loose = [text for text in self._texts_outside() if not self._down_the_page(text)]
+        loose = [text for text in self._texts_outside() if not down_the_page(text.box, self.size)]
         taken = {cell: texts for cell in unruled if (texts := [text for text in loose if _inside(text, cell.box)])}
         if not all(
             self._level(texts, longer, cell.row) and all(self._fits(text, cell.box) for text in texts)
@@ -181,7 +187,7 @@ class _Tables[P: Placed]:
     def _runs(self) -> list[list[P]]:
         """The text outside the tables, printed line by printed line, each cut where it leaves a gap."""
         runs: list[list[P]] = []
-        for line in printed_lines(tuple(text for text in self.outside if not self._down_the_page(text))):
+        for line in printed_lines(tuple(text for text in self.outside if not down_the_page(text.box, self.size))):
             for text in line:
                 if text is line[0] or text.box[0] - max(before.box[2] for before in runs[-1]) > _SPACE * self.size:
                     runs.append([])
@@ -211,7 +217,7 @@ class _Tables[P: Placed]:
             if grid.box[1] <= _middle(text) < grid.box[3]
             and (_across(text) < grid.box[0] if side == "left" else _across(text) > grid.box[2])
             and not hidden(text)
-            and not self._down_the_page(text)
+            and not down_the_page(text.box, self.size)
         ]
 
     def _belongs(self, grid: Grid, side: Side, by_row: list[list[P]]) -> bool:
@@ -250,10 +256,6 @@ class _Tables[P: Placed]:
             if cell.row == row and cell.rowspan == 1
             for text in self.in_cells.get(cell, [])
         )
-
-    def _down_the_page(self, text: P) -> bool:
-        x0, top, x1, bottom = text.box
-        return bottom - top > max(x1 - x0, _DOWN_THE_PAGE * self.size)
 
     def _fits(self, text: P, column: Box) -> bool:
         """Whether the text lies between the sides of the column."""
@@ -368,7 +370,7 @@ def _overlap(box: Box, other: Box) -> bool:
 
 
 def _inside(text: Placed, area: Box) -> bool:
-    return area[0] <= _across(text) <= area[2] and area[1] <= _middle(text) < area[3]
+    return area[0] <= _across(text) < area[2] and area[1] <= _middle(text) < area[3]
 
 
 def _middle(text: Placed) -> float:

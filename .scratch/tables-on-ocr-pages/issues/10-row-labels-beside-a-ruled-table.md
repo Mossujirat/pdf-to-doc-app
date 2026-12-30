@@ -114,5 +114,7 @@ The work is done. The status stays `ready-for-human` until then, as the known li
 - **A cell merged down several rows** could keep every label outside, when a heading within the sheet lay beside its first row.
 - **Two shares in one row** were run together. The right-hand column now keeps every line break.
 - **Found by the second review:** text printed down the page under the shorter of two tables stopped the conversion with an error, and a label on a scan lost a dash or bullet that OCR did not read, which a line of the page gets back.
+- **Found by the third review:** a heading midway over two columns was printed in both; on text pages, short words printed down the page could join the labels, and labels padded with spaces up to the rules stayed outside; on scans, a number read joined to its label lost the space it gets back on a line of the page.
+- **Left as it is:** a note of two lines under the shorter of two tables, each as narrow as one column and level with a row, is taken into its cells. Nothing tells it from two rows of a column without rules, and no text is lost.
 - **The four samples again,** on the user's word: on every page the fixed rule gave the same tables, cell by cell, as the one checked against the page images. Nothing of them was kept.
 - **Random made-up pages,** 163,196 of them: the rule never failed, and no text was lost or doubled. The same run failed on 31 of 18,123 pages with the code that had the error.
