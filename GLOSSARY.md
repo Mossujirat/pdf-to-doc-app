@@ -121,7 +121,7 @@ Text that someone highlighted, underlined or struck out in a PDF program after t
 _Avoid_: annotation, highlight (for uncertain text)
 
 **Note**:
-What someone wrote about the document in a PDF program without putting it on the page: a sticky note, or a comment on a marked passage. The page shows at most an icon, so a reader opens the note to read it. Outputs give its text on its own, labelled as a note, after the text it is beside. Text typed onto the page itself, such as a date filled in on a form, is not a note but part of the page's text.
+What someone wrote about the document in a PDF program without putting it on the page: a sticky note, or a comment on a marked passage or on something drawn, such as a circle. The page shows at most an icon, so a reader opens the note to read it. Outputs give its text on its own, labelled as a note, after the text it is beside. Text typed onto the page itself, such as a date filled in on a form, is not a note but part of the page's text.
 _Avoid_: comment, annotation, typed note
 
 **Check box**:

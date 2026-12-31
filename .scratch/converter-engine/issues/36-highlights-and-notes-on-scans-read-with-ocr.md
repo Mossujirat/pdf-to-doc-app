@@ -36,3 +36,7 @@ Decided by the user:
 To measure while building:
 - **Where each word lies in a line.** The converter takes only the box of each piece of text from OCR. PaddleOCR has an option for word boxes, `return_word_box`, not tried on Thai here. Otherwise the place is estimated along the box.
 - **The 8 highlights on the scanned supplement** are the real case to check against. That file's pages are stored turned (`/Rotate 270`), so a mark's box must be turned to the page as shown.
+
+**2026-12-31, spec**
+
+The spec for tickets 20 and 36 together is `.scratch/highlights-and-notes/spec.md`. Work starts from it, not from this file.

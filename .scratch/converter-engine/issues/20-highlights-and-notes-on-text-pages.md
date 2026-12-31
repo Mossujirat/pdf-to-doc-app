@@ -61,4 +61,6 @@ Left out, as tickets of their own:
 
 At the release that ships this, the known limitation in `releases.py` that points to tickets 20 and 36 is reworded and points to ticket 59.
 
-Next: a spec for this ticket and ticket 36 together.
+**2026-12-31, spec**
+
+The spec for tickets 20 and 36 together is `.scratch/highlights-and-notes/spec.md`. Work starts from it, not from this file.
