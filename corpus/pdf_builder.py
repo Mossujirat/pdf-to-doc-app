@@ -16,8 +16,8 @@ of a scan made searchable. A `searchable` scan also holds its lines as text no o
 as OCR software writes them: drawn invisible over the image, or under it.
 A sideways scan prints its lines on a landscape sheet set a quarter turn on the page.
 
-A `Rotated` page is stored on its side and turned upright by the page's rotation,
-as some scanners save pages. It shows the same as the page it holds.
+A `Rotated` page is stored on its side, or upside down, and turned upright by the page's
+rotation, as some scanners save pages. It shows the same as the page it holds.
 
 A `Drawn` page draws its lines as shapes, with no text layer, as some PDF printers draw text.
 
@@ -173,14 +173,14 @@ class Scan:
 
 @dataclass(frozen=True)
 class Rotated:
-    """A page stored landscape, its scan image too, and turned upright by a page rotation.
+    """A page stored landscape, or upside down, its scan image too, and turned upright by a page rotation.
 
     Its text is drawn turned the other way, so that it reads upright as shown, as a
     PDF editor writes a note typed on such a page.
     """
 
     page: Sequence[Line] | Scan
-    rotation: Literal[90, 270]
+    rotation: Literal[90, 180, 270]
 
 
 @dataclass(frozen=True)
@@ -215,7 +215,7 @@ def pdf(*pages: Sequence[Line] | Scan | Rotated | Drawn | Pasted, font_file: Pat
             pasted.insert_image(pymupdf.Rect(content.box) if content.box else pasted.rect, pixmap=scan)
             continue
         if isinstance(content, Rotated):
-            page = _on_its_side(doc)
+            page = doc.new_page() if content.rotation == 180 else _on_its_side(doc)
             page.set_rotation(content.rotation)
             content = content.page
         elif isinstance(content, Scan) and content.landscape:

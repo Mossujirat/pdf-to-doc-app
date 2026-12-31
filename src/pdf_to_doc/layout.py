@@ -258,6 +258,7 @@ class CellLine:
     # What the line was read from, as a row's pieces: empty on a text page, whose text layer holds it.
     pieces: tuple[Piece, ...] = ()
     turn: int = 0  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
+    marks: tuple[MarkedStretch, ...] = ()  # where marked passages lie on its text
 
 
 @dataclass(frozen=True)
@@ -324,9 +325,18 @@ class PageRows:
     tables: tuple[PlacedTable, ...] = ()
     incomplete_tables: tuple[PlacedIncompleteTable, ...] = ()  # on OCR pages only
     images: tuple[PlacedImage, ...] = ()
-    marks: tuple[PlacedMark, ...] = ()  # what someone marked on the page, but for marks on its tables
+    marks: tuple[PlacedMark, ...] = ()  # what someone marked on the page
     # On an OCR page the font size is estimated, so it cannot tell headings apart.
     kind: PageKind = "text"
+
+    def without_marks(self) -> "PageRows":
+        """The page as if no one had marked anything on it."""
+
+        def unmarked(cell: RawCell) -> RawCell:
+            return replace(cell, lines=tuple(replace(line, marks=()) for line in cell.lines))
+
+        tables = tuple(replace(table, rows=tuple(tuple(map(unmarked, row)) for row in table.rows)) for table in self.tables)
+        return replace(self, rows=tuple(replace(row, marks=()) for row in self.rows), tables=tables, marks=())
 
 
 @dataclass(frozen=True)
@@ -368,9 +378,12 @@ def _in_reading_order(
     """The page's blocks, with each image placed before the first text that starts below it, and
     each table, incomplete ones too, in the text of its own column (see `_table_place`). `misread_abbreviations`
     are uncertain text wherever OCR read them."""
-    placed: list[tuple[int, float, Block]] = [
-        (_table_place(table, groups), table.top, _table(table, misread_abbreviations)) for table in page.tables
-    ]
+    shown: set[PlacedMark] = set()
+    placed: list[tuple[int, float, Block]] = []
+    for table in page.tables:
+        as_read, marks = _table(table, misread_abbreviations)
+        placed.append((_table_place(table, groups), table.top, as_read))
+        shown |= marks
     placed += [
         (_table_place(table, groups), table.top, _incomplete_table(table, misread_abbreviations))
         for table in page.incomplete_tables
@@ -382,7 +395,6 @@ def _in_reading_order(
     ]
     placed.sort(key=lambda item: item[:2])
     blocks: list[Block] = []
-    shown: set[PlacedMark] = set()
     for index, group in enumerate(groups):
         while placed and placed[0][0] <= index:
             blocks.append(placed.pop(0)[2])
@@ -479,12 +491,13 @@ def next_to(image: PlacedImage, row: Row, reach: float = 1.0) -> bool:
     return across and down
 
 
-def _table(placed: PlacedTable, misread_abbreviations: Set[str]) -> Table:
-    """The table as a reader takes it: items stacked in a row's cells that line up across them
-    are sub-rows, and each cell's printed lines are joined into its items. What OCR read in a
-    cell can be uncertain, as in a paragraph."""
-    rows = _with_sub_rows(placed.rows)
-    return Table(rows=tuple(tuple(_table_cell(cell, misread_abbreviations) for cell in row) for row in rows))
+def _table(placed: PlacedTable, misread_abbreviations: Set[str]) -> tuple[Table, Set[PlacedMark]]:
+    """The table as a reader takes it, and the marks that show on its text: items stacked in a row's
+    cells that line up across them are sub-rows, and each cell's printed lines are joined into its
+    items. What OCR read in a cell can be uncertain, as in a paragraph."""
+    rows = [[_table_cell(cell, misread_abbreviations) for cell in row] for row in _with_sub_rows(placed.rows)]
+    shown = {mark for row in rows for _, marks in row for mark in marks}
+    return Table(rows=tuple(tuple(cell for cell, _ in row) for row in rows)), shown
 
 
 def _incomplete_table(placed: PlacedIncompleteTable, misread_abbreviations: Set[str]) -> IncompleteTable:
@@ -495,12 +508,21 @@ def _incomplete_table(placed: PlacedIncompleteTable, misread_abbreviations: Set[
     )
 
 
-def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> TableCell:
+def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> tuple[TableCell, Set[PlacedMark]]:
+    """The cell as a reader takes it, its items on lines of their own, and the marks that show on its text."""
     if cell.filled:
-        return TableCell(FILLED_CELL, cell.rowspan, cell.colspan)
-    text = _cell_text(cell)
+        return TableCell(FILLED_CELL, cell.rowspan, cell.colspan), frozenset()
+    text = ""
+    marks: list[Mark] = []
+    shown: set[PlacedMark] = set()
+    for item, lines in _cell_items(cell):
+        text += "\n" if text else ""
+        item_marks, shown_on_item = _marks(item, lines)
+        marks += [mark.moved(len(text)) for mark in item_marks]
+        shown |= shown_on_item
+        text += item
     uncertain = uncertain_spans(text, [piece for line in cell.lines for piece in line.pieces], misread_abbreviations)
-    return TableCell(text, cell.rowspan, cell.colspan, uncertain)
+    return TableCell(text, cell.rowspan, cell.colspan, uncertain, tuple(marks)), shown
 
 
 def _with_sub_rows(rows: tuple[tuple[RawCell, ...], ...]) -> list[list[RawCell]]:
@@ -548,16 +570,18 @@ def _lines_up(cell: RawCell, other: RawCell) -> bool:
     )
 
 
-def _cell_text(cell: RawCell) -> str:
-    """The cell's printed lines as a reader takes them: a line that wraps joins the next by the
-    Thai line rules, and a line that ends short of its cell ends an item, which keeps its break."""
-    items: list[list[str]] = []
+def _cell_items(cell: RawCell) -> list[tuple[str, list[CellLine]]]:
+    """The cell's printed lines as a reader takes them, each item's text with the lines it was made
+    of: a line that wraps joins the next by the Thai line rules, and a line that ends short of its
+    cell ends an item. An item without text is left out."""
+    items: list[list[CellLine]] = []
     for previous, line in zip((None, *cell.lines), cell.lines):
         if previous and _wraps(previous, line, cell):
-            items[-1].append(line.text)
+            items[-1].append(line)
         else:
-            items.append([line.text])
-    return "\n".join(text for text in (repair(join_lines(item)) for item in items) if text)
+            items.append([line])
+    texts = [(repair(join_lines([line.text for line in lines])), lines) for lines in items]
+    return [(text, lines) for text, lines in texts if text]
 
 
 def _wraps(line: CellLine, following: CellLine, cell: RawCell) -> bool:
@@ -1318,12 +1342,12 @@ def _block(
     return Paragraph(text, _uncertain(text, group, misread_abbreviations), marks), shown
 
 
-def _marks(text: str, group: list[Row], left_out: int = 0) -> tuple[tuple[Mark, ...], Set[PlacedMark]]:
-    """The marked passages in the text of a block made of the group's rows, and the marks they come
-    from (see `marks_in_block`)."""
-    if not any(row.marks for row in group):
+def _marks(text: str, lines: Sequence[Row | CellLine], left_out: int = 0) -> tuple[tuple[Mark, ...], Set[PlacedMark]]:
+    """The marked passages in the text of a block, or of an item in a table's cell, made of the
+    printed lines, and the marks they come from (see `marks_in_block`)."""
+    if not any(line.marks for line in lines):
         return (), frozenset()
-    found = marks_in_block(text, [(row.text, row.marks) for row in group], left_out)
+    found = marks_in_block(text, [(line.text, line.marks) for line in lines], left_out)
     return tuple(Mark(mark.kind, *span) for mark, spans in found.items() for span in spans), found.keys()
 
 

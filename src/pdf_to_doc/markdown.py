@@ -143,9 +143,9 @@ def _html_table(table: Table) -> str:
 
 
 def _cell(cell: TableCell, escaped: Callable[[str], str]) -> str:
-    """A cell's text, escaped as its table needs, with its uncertain text in <mark> elements and
-    a <br> where it keeps a line break."""
-    return _marked(cell.text, uncertain_text(cell), escaped=escaped).replace("\n", "<br>")
+    """A cell's text, escaped as its table needs, with its marked passages and uncertain text in their
+    markings, and a <br> where it keeps a line break."""
+    return _marked(cell.text, uncertain_text(cell), marks_on(cell), escaped).replace("\n", "<br>")
 
 
 _PAGE_MARKER = re.compile(r"^<!-- page (\d+) -->$", re.MULTILINE)

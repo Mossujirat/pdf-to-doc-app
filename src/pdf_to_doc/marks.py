@@ -56,11 +56,6 @@ class PlacedMark:
             and max(y for _, y in shape) >= y0
         ]
 
-    def lies_in(self, x0: float, y0: float, x1: float, y1: float) -> bool:
-        """Whether half of the mark's shapes or more lie in the box, each judged by its middle."""
-        middles = [(sum(x for x, _ in shape) / len(shape), sum(y for _, y in shape) / len(shape)) for shape in self.shapes]
-        return 2 * sum(x0 <= x <= x1 and y0 <= y <= y1 for x, y in middles) >= len(middles)
-
 
 @dataclass(frozen=True)
 class MarkedStretch:
@@ -229,9 +224,9 @@ def _unseen(char: str) -> bool:
 def marks_in_block(
     text: str, lines: Sequence[tuple[str, Sequence[MarkedStretch]]], left_out: int = 0
 ) -> dict[PlacedMark, tuple[Span, ...]]:
-    """Where each mark lies in a block's text, which was made by joining and repairing the printed
-    `lines`, each with the stretches marked on it. `left_out` is how many characters were then
-    taken off its start, as a bullet is.
+    """Where each mark lies in the text of a block, or of an item in a table's cell, which was made by
+    joining and repairing the printed `lines`, each with the stretches marked on it. `left_out` is
+    how many characters were then taken off its start, as a bullet is.
 
     Repairing changes how many characters there are, but only within a letter and its marks, so
     what comes before a position is repaired alike with or without what follows it."""

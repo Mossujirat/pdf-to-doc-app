@@ -1,10 +1,12 @@
 """Marked passages: what someone highlighted, underlined or struck out in a PDF program shows on the
 same text in both outputs, and the summary counts it."""
 
+from dataclasses import replace
+from typing import Literal
+
 import pymupdf
 import pytest
-from docx.text.paragraph import Paragraph
-from docx_reader import read_docx, runs
+from docx_reader import paragraphs, read_docx, runs
 from fake_ocr import FakeEngine
 from markdown_reader import page_texts
 from pdf_builder import (
@@ -13,9 +15,11 @@ from pdf_builder import (
     LINE_HEIGHT,
     NO_VIEW,
     TOP,
+    Cell,
     Grid,
     Line,
     Picture,
+    Rotated,
     Scan,
     Spaced,
     Stroke,
@@ -27,6 +31,9 @@ from pdf_builder import (
     passage_boxes,
     pdf,
 )
+from test_ocr_pages import THAI_LEFT, THAI_RIGHT
+from test_row_labels import ABOVE, BELOW, COSTS, COSTS_TABLE, budget
+from test_text_pages import two_columns_drawn
 
 from pdf_to_doc import ConversionResult, convert
 
@@ -50,8 +57,17 @@ def word_box(source: bytes, passage: str) -> tuple[tuple[float, float, float, fl
 def word_runs(source: bytes) -> list[tuple[str, str | None, bool, bool]]:
     """Each run on the first page of the DOCX: its text, its highlight, and whether it is underlined and struck out."""
     [blocks, *_] = read_docx(convert(source, to="docx").output).pages
-    paragraphs = [block for block in blocks if isinstance(block, Paragraph)]
-    return [(run.text, run.highlight, run.underline, run.strikethrough) for block in paragraphs for run in runs(block)]
+    return [
+        (run.text, run.highlight, run.underline, run.strikethrough)
+        for block in blocks
+        for paragraph in paragraphs(block)
+        for run in runs(paragraph)
+    ]
+
+
+def marked_runs(source: bytes) -> list[tuple[str, str | None, bool, bool]]:
+    """The runs of `word_runs` that show some mark."""
+    return [run for run in word_runs(source) if run[1:] != (None, False, False)]
 
 
 # What counts as a mark
@@ -220,7 +236,7 @@ def test_marks_show_in_headings_and_list_items() -> None:
         "- ~~1. ส่งรายงาน~~ทุกเดือน\n- <u>ส่งแผน</u>การดำเนินงาน",
         "## เงื่อนไข==การจ่ายเงิน==",
     ]
-    assert [run for run in word_runs(source) if run[1:] != (None, False, False)] == [
+    assert marked_runs(source) == [
         ("ของงาน", "green", False, False),
         ("1. ส่งรายงาน", None, False, True),
         ("ส่งแผน", None, True, False),
@@ -232,6 +248,180 @@ def test_a_mark_stays_on_its_words_after_a_tab_stop() -> None:
     source = marked(pdf([Spaced(("วันที่เริ่มงาน", "1 มกราคม 2569"), gap=60)]), TextMark("highlight", "มกราคม"))
 
     assert markdown_pages(source) == ["วันที่เริ่มงาน 1 ==มกราคม== 2569"]
+
+
+# In tables
+
+
+PAYMENTS = Grid((("งวดที่", "จำนวนเงิน"), ("1", "5,000 บาท")), widths=(100, 150))
+
+
+def test_marks_show_in_the_cells_of_a_plain_table() -> None:
+    source = marked(pdf([PAYMENTS]), TextMark("highlight", "จำนวน"), TextMark("strikeout", "5,000"))
+
+    assert markdown_pages(source) == ["| งวดที่ | ==จำนวน==เงิน |\n| --- | --- |\n| 1 | ~~5,000~~ บาท |"]
+    assert marked_runs(source) == [("จำนวน", "green", False, False), ("5,000", None, False, True)]
+
+
+def test_a_mark_shows_on_a_cells_wrapped_lines_and_on_each_line_that_keeps_its_break() -> None:
+    wrapped = Cell("ส่งรายงานฉบับแรกและ\nฉบับที่สองพร้อมกัน")
+    grid = Grid((("งาน", "ผู้รับผิดชอบ"), (wrapped, "ฝ่ายวิจัย\nฝ่ายแผน")), widths=(150, 200))
+    source = marked(pdf([grid]), TextMark("highlight", "ฉบับแรกและฉบับที่สอง"), TextMark("underline", "ฝ่ายวิจัยฝ่าย"))
+
+    result = convert(source)
+
+    assert page_texts(result.output.decode("utf-8")) == [
+        "| งาน | ผู้รับผิดชอบ |\n| --- | --- |\n"
+        "| ส่งรายงาน==ฉบับแรกและฉบับที่สอง==พร้อมกัน | <u>ฝ่ายวิจัย</u><br><u>ฝ่าย</u>แผน |"
+    ]
+    assert [(page.highlights, page.underlines) for page in result.summary.pages] == [(1, 1)]
+
+
+def test_a_mark_stays_on_its_words_after_a_tab_stop_in_a_cell() -> None:
+    grid = Grid((("ตำแหน่ง", "ผู้รับทุน"), ("ผู้วิจัย", "นาย\tสมชาย\tใจดี")), widths=(100, 250))
+    source = marked(pdf([grid]), TextMark("highlight", "ใจดี"))
+
+    assert markdown_pages(source) == ["| ตำแหน่ง | ผู้รับทุน |\n| --- | --- |\n| ผู้วิจัย | นาย สมชาย ==ใจดี== |"]
+
+
+def test_a_mark_on_a_name_set_beside_a_table_shows_in_the_cell_it_becomes() -> None:
+    source = marked(pdf([ABOVE, budget(*COSTS), BELOW]), TextMark("highlight", "ค่าเดินทาง"))
+
+    table = COSTS_TABLE.replace("ค่าเดินทาง", "==ค่าเดินทาง==")
+    assert markdown_pages(source) == [f"{ABOVE}\n\n{table}\n\n{BELOW}"]
+
+
+def test_marks_stay_on_items_stacked_in_cells_that_become_rows() -> None:
+    grid = Grid((("งวดที่", "จำนวนเงิน"), ("1\n2", "5,000 บาท\n7,000 บาท")), widths=(100, 200))
+    source = marked(pdf([grid]), TextMark("highlight", "7,000"))
+
+    assert markdown_pages(source) == [
+        "| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| 1 | 5,000 บาท |\n| 2 | ==7,000== บาท |"
+    ]
+
+
+def test_marks_show_in_the_cells_of_a_table_with_merged_cells() -> None:
+    grid = Grid(
+        ((Cell("รายการ", rowspan=2), Cell("งบประมาณ <บาท>", colspan=2)), ("ปีแรก", "ปีที่สอง"), ("ค่าเดินทาง", "5,000", "7,000")),
+        widths=(100, 100, 100),
+    )
+    source = marked(
+        pdf([grid]), TextMark("highlight", "รายการ"), TextMark("strikeout", "งบประมาณ <บาท>"), TextMark("underline", "7,000")
+    )
+
+    assert markdown_pages(source) == [
+        '<table>\n<tr><td rowspan="2">==รายการ==</td><td colspan="2">~~งบประมาณ &lt;บาท&gt;~~</td></tr>\n'
+        "<tr><td>ปีแรก</td><td>ปีที่สอง</td></tr>\n"
+        "<tr><td>ค่าเดินทาง</td><td>5,000</td><td><u>7,000</u></td></tr>\n</table>"
+    ]
+    assert "".join(run[0] for run in marked_runs(source)) == "รายการงบประมาณ <บาท>7,000"
+
+
+def test_a_mark_across_several_cells_shows_in_each_and_counts_as_one() -> None:
+    page = pdf([replace(PAYMENTS, y=200)])
+    second_row = (LEFT + 2, 214.0, LEFT + 248, 238.0)
+
+    for source in (
+        marked(page, TextMark("highlight", "15,000 บาท")),  # a box for each cell's text
+        marked(page, TextMark("highlight", (second_row,))),  # or one box for the whole row
+    ):
+        result = convert(source)
+        assert page_texts(result.output.decode("utf-8")) == ["| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| ==1== | ==5,000 บาท== |"]
+        assert [(each.highlights, each.marks_over_no_text) for each in result.summary.pages] == [(1, 0)]
+
+
+def test_a_mark_over_a_cell_without_text_is_over_no_text_and_does_not_fill_the_cell() -> None:
+    # A schedule, where a cell filled on the page itself shows as one: its shade is no text either.
+    grid = Grid((("งาน", "ปีที่ 1", "ปีที่ 2", "ปีที่ 3"), ("ส่งแผน", "", "", Cell("", fill=128))), widths=(100, 80, 80, 80), y=200)
+    source = pdf([grid])
+    for column in (100, 260):  # the first year's cell and the third's
+        source = strokes_over(source, 0, LEFT + column, LEFT + column + 80, off=227 - TOP + 5, width=28)
+
+    result = convert(source)
+
+    assert page_texts(result.output.decode("utf-8")) == [
+        "| งาน | ปีที่ 1 | ปีที่ 2 | ปีที่ 3 |\n| --- | --- | --- | --- |\n| ส่งแผน |  |  | ■ |"
+    ]
+    assert [(each.highlights, each.marks_over_no_text) for each in result.summary.pages] == [(0, 2)]
+
+
+def test_a_vertical_bar_in_a_marked_cell_is_still_escaped() -> None:
+    grid = Grid((("รหัส", "ชื่อ"), ("A|B", "ทดสอบ")), widths=(100, 100))
+
+    for passage, shown in (("A|B", r"==A\|B=="), ("|", r"A==\|==B"), ("A", r"==A==\|B")):
+        source = marked(pdf([grid]), TextMark("highlight", passage))
+        assert markdown_pages(source) == [f"| รหัส | ชื่อ |\n| --- | --- |\n| {shown} | ทดสอบ |"]
+
+
+# Sideways text
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_marks_show_in_a_tables_sideways_headers(turn: Turn) -> None:
+    header = (Cell("งบบุคลากร\nและค่าตอบแทน", turn=turn), Cell("ค่าใช้สอย", turn=turn))
+    page = pdf([Grid((("ปี", *header), ("๑", "120", "35")), widths=(60, 60, 60))])
+
+    source = marked(page, TextMark("highlight", "บุคลากร"), TextMark("strikeout", "ตอบแทน"), TextMark("underline", "ใช้สอย"))
+
+    assert markdown_pages(source) == [
+        "| ปี | งบ==บุคลากร==<br>และค่า~~ตอบแทน~~ | ค่า<u>ใช้สอย</u> |\n| --- | --- | --- |\n| ๑ | 120 | 35 |"
+    ]
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_marks_show_on_sideways_text_outside_tables(turn: Turn) -> None:
+    page = pdf([*[CLAUSE] * 3, Styled("รายงานประจำปี 2569", x=300, y=400, turn=turn)])
+    [(x0, y0, x1, y1)] = word_box(page, "ประจำปี")
+    along = tuple(((x0 + x1) / 2, y0 + (y1 - y0) * share / 10) for share in range(11))  # a stroke down the page
+
+    for mark in (TextMark("highlight", "ประจำปี"), Stroke(along, width=14)):
+        assert markdown_pages(marked(page, mark))[0].endswith("รายงาน==ประจำปี== 2569")
+
+
+# On pages the PDF stores turned
+
+
+@pytest.mark.parametrize("rotation", [90, 180, 270])
+def test_marks_land_on_the_right_words_on_a_page_stored_turned(rotation: Literal[90, 180, 270]) -> None:
+    grid = Grid((("งวดที่", Cell("จำนวนเงิน", turn=90)), ("1", "5,000 บาท")), widths=(100, 150), y=250)
+    page = pdf(Rotated([CLAUSE, "", "ผู้ว่าจ้างจ่ายเงินทุกเดือน", grid], rotation))
+    [(x0, _, x1, _)] = word_box(page, "ทุกเดือน")
+    source = marked(
+        strokes_over(page, 2, x0, x1),
+        TextMark("highlight", "ส่งงาน"),
+        TextMark("underline", "ภายในเจ็ด"),
+        TextMark("strikeout", "5,000"),
+        TextMark("underline", "จำนวน"),
+    )
+
+    assert markdown_pages(source) == [
+        "ผู้รับจ้างต้อง==ส่งงาน==<u>ภายในเจ็ด</u>วัน\n\nผู้ว่าจ้างจ่ายเงิน==ทุกเดือน==\n\n"
+        "| งวดที่ | <u>จำนวน</u>เงิน |\n| --- | --- |\n| 1 | ~~5,000~~ บาท |"
+    ]
+
+
+# In columns
+
+
+@pytest.mark.parametrize("drawn_across", [True, False])
+def test_a_mark_in_one_column_does_not_touch_the_other(drawn_across: bool) -> None:
+    page = pdf(two_columns_drawn(THAI_LEFT, THAI_RIGHT, across=drawn_across))
+    # Each over the second line's end and the third's start, on the same height of the page.
+    in_left = word_box(page, "ที่ได้รับอนุมัติจากผู้ให้ทุน") + word_box(page, "และจะรายงานผล")
+    in_right = word_box(page, "ของงานที่ผู้รับทุนส่ง") + word_box(page, "โดยแต่ละงวด")
+
+    result = convert(marked(page, TextMark("highlight", in_left), TextMark("strikeout", in_right)))
+
+    left, right = (
+        "".join(lines).replace(passage, f"{around}{passage}{around}")
+        for lines, passage, around in (
+            (THAI_LEFT, "ที่ได้รับอนุมัติจากผู้ให้ทุนและจะรายงานผล", "=="),
+            (THAI_RIGHT, "ของงานที่ผู้รับทุนส่งโดยแต่ละงวด", "~~"),
+        )
+    )
+    assert page_texts(result.output.decode("utf-8")) == [f"{left}\n\n{right}"]
+    assert "==" in left and "~~" in right
+    assert [(each.highlights, each.strikeouts, each.marks_over_no_text) for each in result.summary.pages] == [(1, 1, 0)]
 
 
 # Several marks
@@ -348,8 +538,10 @@ def without_markings(source: bytes) -> list[str]:
 
 def test_marks_never_change_the_text_or_how_the_page_is_read() -> None:
     lines: list[Line] = [Styled("ขอบเขตของงาน", size=22), "", CLAUSE, CLAUSE, "", "1. ส่งรายงานทุกเดือน", CLAUSE, "", Spaced(("ผู้รับจ้าง", "บริษัท"), gap=90)]
-    page = pdf(lines)
-    everywhere = tuple((LEFT, TOP - 17 + line * LINE_HEIGHT, 430.0, TOP + 4 + line * LINE_HEIGHT) for line in range(len(lines)))
+    page = pdf([*lines, replace(PAYMENTS, y=400)])
+    over_the_lines = [(LEFT, TOP - 17 + line * LINE_HEIGHT, 430.0, TOP + 4 + line * LINE_HEIGHT) for line in range(len(lines))]
+    over_the_table = (LEFT - 5, 380.0, LEFT + 255, 445.0)  # its rules too
+    everywhere = (*over_the_lines, over_the_table)
 
     for kind in ("highlight", "underline", "strikeout"):
         source = marked(page, TextMark(kind, everywhere), TextMark(kind, "ส่งงาน"))
@@ -381,17 +573,18 @@ def drawn_as_boxes(source: bytes, boxes: tuple[tuple[float, float, float, float]
         return data
 
 
-def test_marks_in_tables_and_on_other_pages_than_text_pages_are_not_shown_nor_said_to_be_missing() -> None:
-    table = pdf([CLAUSE, "", Grid((("งวดที่", "จำนวนเงิน"), ("1", "5,000 บาท")), widths=(100, 150))])
-    scan = pdf(Scan([CLAUSE], dpi=50, overlay=[Styled("รับทราบ", y=600)]))
+def test_marks_on_other_pages_than_text_pages_are_not_shown_nor_said_to_be_missing() -> None:
+    # A note and a table typed over the scan, too little beside what it shows to make it a text page.
+    typed: list[Line] = [Styled("รับทราบ", y=600), Grid((("งวดที่ 1", "5,000 บาท"),), widths=(100, 150), y=640)]
+    printed = [CLAUSE] * 20
+    scan = pdf(Scan(printed, dpi=50, overlay=typed))
+    over_the_scan = TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),))
+    source = marked(scan, over_the_scan, TextMark("strikeout", "รับทราบ"), TextMark("strikeout", "5,000 บาท"))
 
-    for source, marks, keep_images in (
-        (table, [TextMark("highlight", "จำนวนเงิน")], False),
-        (scan, [TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),)), TextMark("strikeout", "รับทราบ")], False),
-        (scan, [TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),)), TextMark("strikeout", "รับทราบ")], True),
-    ):
-        plain, with_marks = (
-            convert(each, ocr=FakeEngine([CLAUSE]), keep_images=keep_images) for each in (source, marked(source, *marks))
-        )
+    for keep_images in (False, True):
+        plain, with_marks = (convert(each, ocr=FakeEngine(printed), keep_images=keep_images) for each in (scan, source))
+        assert plain.summary.pages[0].kind == ("kept" if keep_images else "ocr")
+        # On an OCR page, a table is what the engine reads of the page's image, and this one reads none.
+        assert ("5,000 บาท" in plain.output.decode("utf-8")) == keep_images
         assert with_marks.output == plain.output
         assert with_marks.summary == plain.summary

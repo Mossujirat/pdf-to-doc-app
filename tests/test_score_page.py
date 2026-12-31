@@ -193,6 +193,16 @@ def test_amounts_swapped_between_rows_are_out_of_place_though_every_character_is
     assert (score.cells_right, score.cells) == (4, 6)
 
 
+def test_the_markings_of_marked_passages_leave_a_cell_in_place() -> None:
+    marked = PAYMENTS.replace("150,000", "==150,000==").replace("250,000", "~~250~~,==000==")
+    reference = PAYMENTS.replace("งวดที่", "a == b").replace("จำนวนเงิน", "~~")
+
+    score = score_page(output=marked.replace("งวดที่", "a == b").replace("จำนวนเงิน", "~~"), reference=reference)
+
+    assert (score.cells_right, score.cells) == (6, 6)
+    assert score_page(output=BUDGET.replace("งบประมาณ", "==งบ==ประมาณ"), reference=BUDGET).cells_right == 7
+
+
 def test_a_table_flattened_into_a_paragraph_has_no_cell_in_place() -> None:
     flattened = "ผู้ให้ทุนจ่ายเงินเป็นงวด\n\nงวดที่ จำนวนเงิน 1 150,000 2 250,000"
 

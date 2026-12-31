@@ -10,7 +10,7 @@ import pymupdf
 from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, Box, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row, set_among, turned_to_read
-from pdf_to_doc.marks import PlacedMark, Upright, marked_stretches
+from pdf_to_doc.marks import MarkedStretch, PlacedMark, Upright, marked_stretches
 from pdf_to_doc.model import LARGEST_PAGE
 from pdf_to_doc.pdf_images import placed_images
 from pdf_to_doc.row_labels import down_the_page, with_row_labels
@@ -53,18 +53,8 @@ class _Char:
     bold: bool
     line: int  # index of the printed line it belongs to
     turn: int  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
-    origin: tuple[float, float]  # where it starts on its baseline
-
-    @property
-    def upright(self) -> Upright:
-        """The line up the character through its middle (see `Upright`), as it lies on the page."""
-        x0, y0, x1, y1 = self.box
-        height = _LETTER_HEIGHT * self.size
-        if self.turn:
-            foot, middle = self.origin[0], (y0 + y1) / 2
-            return (foot, middle), (foot - height if self.turn == 90 else foot + height, middle)
-        middle, foot = (x0 + x1) / 2, self.origin[1]
-        return (middle, foot), (middle, foot - height)
+    # The line up the character through its middle, as it lies on the page, whichever way its box is turned to be read.
+    upright: Upright
 
 
 @dataclass(frozen=True)
@@ -114,8 +104,8 @@ def _inside(x: float, y: float, box: Box) -> bool:
 
 def text_rows(page: pymupdf.Page, marks: tuple[PlacedMark, ...] = ()) -> PageRows:
     """The page's text layer, and the images drawn on it, placed on the page as it is shown.
-    Every character ends up exactly once: in a table cell, or in a row. The rows carry the `marks`
-    that lie on them. Those on a table are not told yet, so the page holds only the others."""
+    Every character ends up exactly once: in a table cell, or in a row. The rows, and the lines in
+    the cells, carry those of the page's `marks` that lie on them."""
     layout = _as_shown(page)
     images = placed_images(layout["blocks"])
     lines = [line for block in layout["blocks"] if block["type"] == 0 for line in block["lines"]]
@@ -142,7 +132,7 @@ def text_rows(page: pymupdf.Page, marks: tuple[PlacedMark, ...] = ()) -> PageRow
         labelled, in_cells, outside = with_row_labels(grids, in_cells, across, size)
         grids, outside = list(labelled), (*outside, *down)
     filled = _filled_cells(page, grids, in_cells)
-    tables = tuple(_placed_table(grid, in_cells, filled) for grid in grids)
+    tables = tuple(_placed_table(grid, in_cells, filled, marks) for grid in grids)
     left_by_line: dict[int, list[_Char]] = {}
     for word in outside:
         for char in word.chars:
@@ -150,12 +140,7 @@ def text_rows(page: pymupdf.Page, marks: tuple[PlacedMark, ...] = ()) -> PageRow
     rows = tuple(
         _row(chars, marks) for _, chars in sorted(left_by_line.items()) if any(not char.text.isspace() for char in chars)
     )
-    off_tables = tuple(
-        mark for mark in marks if not any(mark.lies_in(table.x0, table.top, table.x1, table.bottom) for table in tables)
-    )
-    return PageRows(
-        rows=rows, width=page.rect.width, height=page.rect.height, tables=tables, images=images, marks=off_tables
-    )
+    return PageRows(rows=rows, width=page.rect.width, height=page.rect.height, tables=tables, images=images, marks=marks)
 
 
 def kept_pictures(page: pymupdf.Page) -> tuple[PlacedImage, ...]:
@@ -185,7 +170,8 @@ def _words(index: int, line: dict[str, Any]) -> list[_Word]:
         bold = _is_bold(span)
         for raw in span["chars"]:
             x0, y0, x1, y1 = raw["bbox"]
-            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index, turn, raw["origin"])
+            upright = _upright((x0, y0, x1, y1), raw["origin"], line["dir"], span["size"])
+            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index, turn, upright)
             starts_word = (
                 previous is None
                 or (previous.text.isspace() and not char.text.isspace())
@@ -197,6 +183,16 @@ def _words(index: int, line: dict[str, Any]) -> list[_Word]:
                 words[-1].append(char)
             previous = char
     return [_Word(tuple(chars)) for chars in words]
+
+
+def _upright(box: Box, origin: tuple[float, float], along: tuple[float, float], size: float) -> Upright:
+    """The line up a character through its middle, from its baseline, which starts at `origin` and
+    runs in the direction `along` (see `Upright`)."""
+    (x0, y0, x1, y1), (start_x, start_y), (along_x, along_y) = box, origin, along
+    half_way = ((x0 + x1) / 2 - start_x) * along_x + ((y0 + y1) / 2 - start_y) * along_y
+    foot_x, foot_y = start_x + half_way * along_x, start_y + half_way * along_y
+    height = _LETTER_HEIGHT * size
+    return (foot_x, foot_y), (foot_x + height * along_y, foot_y - height * along_x)
 
 
 def _turn(line: dict[str, Any]) -> int:
@@ -218,8 +214,13 @@ def _row(chars: list[_Char], marks: tuple[PlacedMark, ...]) -> Row:
         y1=max(char.box[3] for char in chars),
         size=round(max(char.size for char in chars), 1),
         bold=all(char.bold for char in chars if not char.text.isspace()),
-        marks=marked_stretches(text, [char.upright if char else None for char in placed], marks),
+        marks=_stretches_on(text, placed, marks),
     )
+
+
+def _stretches_on(text: str, placed: list[_Char | None], marks: tuple[PlacedMark, ...]) -> tuple[MarkedStretch, ...]:
+    """Where the marks lie on a printed line's text, made from the characters `placed` (see `_spaced`)."""
+    return marked_stretches(text, [char.upright if char else None for char in placed], marks) if marks else ()
 
 
 def _ruled_tables(page: pymupdf.Page) -> list[Any]:
@@ -298,12 +299,14 @@ def _filled_cells(page: pymupdf.Page, grids: list[Grid], in_cells: dict[GridCell
     return filled_cells(grids, holds_text, grey, zoom)
 
 
-def _placed_table(grid: Grid, in_cells: dict[GridCell, list[_Word]], filled: set[GridCell]) -> PlacedTable:
-    """The grid as a table on the page, each cell holding its printed lines."""
+def _placed_table(
+    grid: Grid, in_cells: dict[GridCell, list[_Word]], filled: set[GridCell], marks: tuple[PlacedMark, ...]
+) -> PlacedTable:
+    """The grid as a table on the page, each cell holding its printed lines, and those the marks that lie on them."""
     x0, top, x1, bottom = grid.box
 
     def raw(cell: GridCell) -> RawCell:
-        return RawCell(_cell_lines(in_cells.get(cell, [])), cell.rowspan, cell.colspan, cell.box, filled=cell in filled)
+        return RawCell(_cell_lines(in_cells.get(cell, []), marks), cell.rowspan, cell.colspan, cell.box, filled=cell in filled)
 
     rows = grid.laid_out(raw)
     return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=rows)
@@ -322,15 +325,15 @@ def _span(grid: list[float], start: float, end: float) -> int:
     return max(1, sum(1 for line in grid if start + _GRID_TOLERANCE < line < end + _GRID_TOLERANCE))
 
 
-def _cell_lines(words: list[_Word]) -> tuple[CellLine, ...]:
+def _cell_lines(words: list[_Word], marks: tuple[PlacedMark, ...]) -> tuple[CellLine, ...]:
     """A cell's printed lines, in the order they are read, and where each sits. Sideways text is
     laid out as it lies once turned to be read, and comes where the middle of it lies in the cell."""
-    across = _printed_lines([word for word in words if not word.turn], 0)
+    across = _printed_lines([word for word in words if not word.turn], 0, marks)
     sideways = []
     for turn in (90, 270):
         if turned := [word for word in words if word.turn == turn]:
             _, top, _, bottom = _around([word.box for word in turned])
-            sideways.append(((top + bottom) / 2, _printed_lines([_turned_word(word) for word in turned], turn)))
+            sideways.append(((top + bottom) / 2, _printed_lines([_turned_word(word) for word in turned], turn, marks)))
     return tuple(set_among([(line.centre, line) for line in across], sideways)) if sideways else across
 
 
@@ -339,7 +342,7 @@ def _turned_word(word: _Word) -> _Word:
     return _Word(tuple(replace(char, box=turned_to_read(char.box, char.turn)) for char in word.chars))
 
 
-def _printed_lines(words: list[_Word], turn: int) -> tuple[CellLine, ...]:
+def _printed_lines(words: list[_Word], turn: int, marks: tuple[PlacedMark, ...]) -> tuple[CellLine, ...]:
     """The printed lines of a cell's words, all turned alike to be read, top to bottom.
 
     Words keep their own characters together, in the order they were printed.
@@ -354,11 +357,14 @@ def _printed_lines(words: list[_Word], turn: int) -> tuple[CellLine, ...]:
     cell_lines = []
     for line in lines:
         text = ""
+        placed: list[_Char | None] = []
         for word in sorted(line, key=lambda word: word.start):
-            piece = _text_of(list(word.chars))
+            piece, placed_in_piece = _spaced(list(word.chars))
             if text and not text[-1].isspace() and not piece[:1].isspace():
                 text += " "
+                placed.append(None)
             text += piece
+            placed += placed_in_piece
         printed = [char for word in line for char in word.chars]
         chars = [char for char in printed if not char.text.isspace()] or printed
         cell_lines.append(
@@ -369,6 +375,7 @@ def _printed_lines(words: list[_Word], turn: int) -> tuple[CellLine, ...]:
                 centre=(min(char.box[1] for char in chars) + max(char.box[3] for char in chars)) / 2,
                 size=max(char.size for char in chars),
                 turn=turn,
+                marks=_stretches_on(text, placed, marks),
             )
         )
     return tuple(cell_lines)
@@ -376,11 +383,6 @@ def _printed_lines(words: list[_Word], turn: int) -> tuple[CellLine, ...]:
 
 def _is_bold(span: dict[str, Any]) -> bool:
     return bool(span["flags"] & pymupdf.TEXT_FONT_BOLD) or "bold" in span["font"].lower()
-
-
-def _text_of(chars: list[_Char]) -> str:
-    """Characters of one printed line, with spaces where words are set apart (see `_spaced`)."""
-    return _spaced(chars)[0]
 
 
 def _spaced(chars: list[_Char]) -> tuple[str, list[_Char | None]]:

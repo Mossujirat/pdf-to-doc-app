@@ -21,11 +21,14 @@ MarkKind = Literal["highlight", "underline", "strikeout"]
 
 @dataclass(frozen=True)
 class Mark:
-    """A stretch of a block's text that lies in a marked passage."""
+    """A stretch of the text of a block, or of a table's cell, that lies in a marked passage."""
 
     kind: MarkKind
     start: int
     end: int
+
+    def moved(self, by: int) -> "Mark":
+        return replace(self, start=self.start + by, end=self.end + by)
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,7 @@ class TableCell:
     rowspan: int = 1
     colspan: int = 1
     uncertain: tuple[Span, ...] = ()  # uncertain text, in order
+    marks: tuple[Mark, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -137,8 +141,8 @@ def uncertain_text(part: Block | TableCell) -> tuple[Span, ...]:
 
 
 def marks_on(part: Block | TableCell) -> tuple[Mark, ...]:
-    """The marked passages in a block's text. A cell's are not told yet."""
-    return part.marks if isinstance(part, (Paragraph, Heading, ListItem)) else ()
+    """The marked passages in the text of a block, or of a table's cell."""
+    return part.marks if isinstance(part, (Paragraph, Heading, ListItem, TableCell)) else ()
 
 
 def without_spaces(text: str, start: int, end: int) -> Span:

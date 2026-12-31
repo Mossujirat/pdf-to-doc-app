@@ -39,7 +39,7 @@ Each page is read on its own: from its text layer, or with OCR when the page is 
 
 A DOCX source is read from the structure Word saved: headings from heading styles, lists with the numbers Word draws (Thai digits and letters too), tables with merged cells, and pictures as placeholders. Its pages are where Word last laid them out, as Word records on saving; a file without those records breaks pages where breaks were typed. Text deleted with tracked changes on is left out.
 
-Passages that someone highlighted, underlined or struck out in a PDF program show so in the outputs: `==…==`, `<u>…</u>` and `~~…~~` in the Markdown, and a bright green highlight, an underline and a strikethrough in the DOCX. The summary counts them, and says on which pages a mark lies over no text in the output. So far this covers text pages, outside their tables.
+Passages that someone highlighted, underlined or struck out in a PDF program show so in the outputs: `==…==`, `<u>…</u>` and `~~…~~` in the Markdown, and a bright green highlight, an underline and a strikethrough in the DOCX. The summary counts them, and says on which pages a mark lies over no text in the output. So far this covers text pages.
 
 The DOCX output keeps the original's structure, not its page layout: headings in Word's heading styles, lists, and tables with real merged cells. Each page of the original starts a new page. Text is set in TH Sarabun New 16 pt, with Thai marked as complex script so that Word breaks its lines between words; the font must be installed for Word to show it.
 

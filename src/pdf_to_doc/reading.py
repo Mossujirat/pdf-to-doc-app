@@ -85,8 +85,7 @@ def read_pdf(
     for index, kind in enumerate(kinds):
         if kind != "text":
             # Marks show on text pages only so far, and are not said to be missing on other pages.
-            unmarked = tuple(replace(row, marks=()) for row in rows[index].rows)
-            rows[index] = replace(rows[index], rows=unmarked, marks=())
+            rows[index] = rows[index].without_marks()
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
         # read with OCR or kept.
