@@ -319,6 +319,42 @@ def test_a_light_rule_missing_from_a_dark_table_is_put_back() -> None:
     assert pages == ["| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| ๑ | 50,000 |\n| ๒ | 75,000 |"]
 
 
+@pytest.mark.parametrize("x", [100, 244], ids=["through the text of a cell", "beside the text of a column"])
+def test_a_light_streak_down_the_scan_leaves_a_dark_table_as_it_is(x: float) -> None:
+    # Dust on a scanner's glass leaves one: two rules a point apart, which scan as one.
+    rows = (("งวดที่", "งาน", "จำนวนเงิน"), ("1", "ส่งรายงานความก้าวหน้า", "50,000"), ("2", "ส่งรายงานฉบับสมบูรณ์", "75,000"))
+    dark = Grid(rows=rows, widths=(70, 220, 120), y=TOP)
+    streak = Grid(rows=(("",),), widths=(1,), x=LEFT + x, y=40, heights=((0, 760),), rule=LIGHT)
+
+    pages = markdown_pages([streak, dark], [dark])
+
+    assert pages == [
+        "| งวดที่ | งาน | จำนวนเงิน |\n| --- | --- | --- |\n"
+        "| 1 | ส่งรายงานความก้าวหน้า | 50,000 |\n| 2 | ส่งรายงานฉบับสมบูรณ์ | 75,000 |"
+    ]
+
+
+def test_light_rules_between_the_rows_of_a_dark_form_are_kept_where_rows_are_left_blank() -> None:
+    rows = (("งวดที่", "จำนวนเงิน"), ("๑", "50,000"), ("๒", "75,000"), ("", ""), ("", ""))
+    light = Grid(rows=rows, widths=(150, 150), y=TOP, rule=LIGHT)
+    dark = Grid(rows=(("", ""), ("", "")), widths=(150, 150), y=TOP, heights=((1, 4 * (LINE_HEIGHT + CELL_PADDING)),))
+
+    pages = markdown_pages([light, dark], [light])
+
+    assert pages == ["| งวดที่ | จำนวนเงิน |\n| --- | --- |\n| ๑ | 50,000 |\n| ๒ | 75,000 |\n|  |  |\n|  |  |"]
+
+
+def test_a_light_rule_is_put_back_into_a_dark_table_with_a_blank_column_of_its_own() -> None:
+    rows = (("งวดที่", "จำนวนเงิน", ""), ("๑", "50,000", ""), ("๒", "75,000", ""))
+    light = Grid(rows=rows, widths=(150, 150, 80), y=TOP, rule=LIGHT)
+    joined = (Cell("", colspan=2), "")
+    dark = Grid(rows=(("", "", ""), joined, joined), widths=(150, 150, 80), y=TOP)
+
+    pages = markdown_pages([light, dark], [light])
+
+    assert pages == ["| งวดที่ | จำนวนเงิน |  |\n| --- | --- | --- |\n| ๑ | 50,000 |  |\n| ๒ | 75,000 |  |"]
+
+
 def test_a_dark_boxed_header_over_light_rows_is_the_header_of_their_table() -> None:
     # The dark rules alone are those of an incomplete table.
     rows = (("งวดที่", "จำนวนเงิน"), ("๑", "50,000"), ("๒", "75,000"))

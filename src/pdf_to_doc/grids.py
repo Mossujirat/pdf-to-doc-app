@@ -7,7 +7,7 @@ Rules that make no whole grid can still show a table, whose text cannot be place
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -118,7 +118,7 @@ class Rules:
     parts: tuple[PartRules, ...] = ()
 
 
-def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
+def ruled_tables(pixels: np.ndarray, unit: float, texts: Sequence[Box], reach: float) -> Rules:
     """The rules of the tables on a page image of 8-bit RGB samples, in its pixels. `unit`
     is the height of the OCR engine's usual box on it: a rule is at least that long, as text
     holds no stroke so long, and a table's rows are taller.
@@ -130,7 +130,9 @@ def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
     drawn inside a cell of others are part of that cell, as on text pages.
 
     Rules are searched for twice, as those that scan light are no ink: first among the ink, then
-    among what is darker than the paper or shading around it (see `_with_light`).
+    among what is darker than the paper or shading around it (see `_with_light`). `texts` are the
+    boxes of the page's text, which tell a light mark across a table with dark rules from a rule of it:
+    no rule runs through a text more than `reach` inside both its ends (see `through_a_rule`).
 
     The grids lie in the same frame as the boxes of an engine that straightens them by the
     page's slant, as PaddleOCR does: the image is turned back by the slant of its rules, about
@@ -145,7 +147,16 @@ def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
     if slant is None:
         return Rules()
     straight = _shrunk(_straightened(grey, slant))
-    found = _with_light(_search(_ink(straight), length, unit), _search(_light_ink(straight), length, unit, _RIGHT_ACROSS), _SAME_LINE * unit)
+    dark = _search(_ink(straight), length, unit)
+    light = _search(_light_ink(straight), length, unit, _RIGHT_ACROSS)
+    tolerance = _SAME_LINE * unit
+
+    def gives_way(other: Grid | PartRules, grid: Grid) -> bool:
+        return _completes(grid, other, tolerance) and not (
+            isinstance(other, Grid) and _marked_across(grid, other, texts, reach, tolerance)
+        )
+
+    found = _with_light(dark, light, gives_way)
     return Rules(
         tuple(ruled for ruled in found if isinstance(ruled, Grid)),
         tuple(ruled for ruled in found if isinstance(ruled, PartRules)),
@@ -186,14 +197,29 @@ def overlap(box: Box, other: Box) -> bool:
     return box[0] < other[2] and other[0] < box[2] and box[1] < other[3] and other[1] < box[3]
 
 
-def _with_light(dark: list[Grid | PartRules], light: list[Grid | PartRules], tolerance: float) -> list[Grid | PartRules]:
+def through(start: float, end: float, rule: float, reach: float) -> bool:
+    """Whether the rule runs through what lies from `start` to `end`, more than `reach` inside both."""
+    return start + reach < rule < end - reach
+
+
+def through_a_rule(text: Box, cell: Box, reach: float) -> bool:
+    """Whether the text's box runs through a rule of its cell, more than `reach` inside both its ends,
+    so that its text would belong to the cell beyond too, or, past the table's frame, to what lies
+    beside the table. Reaching past a rule by a detector's padding, or by marks stacked over a
+    line, it does not."""
+    return any(through(text[side], text[side + 2], cell[edge], reach) for side in (0, 1) for edge in (side, side + 2))
+
+
+def _with_light(
+    dark: list[Grid | PartRules], light: list[Grid | PartRules], gives_way: Callable[[Grid | PartRules, Grid], bool]
+) -> list[Grid | PartRules]:
     """The tables found among the ink, and those that only the light rules show. The light rules hold
     most of the dark ones too, but can miss some, as beside dark shading: so where both show a table,
-    the dark one stays, unless the light rules make a whole grid that completes it."""
+    the dark one stays, unless the light rules make a whole grid that it gives way to."""
     kept, added = dark, []
     for ruled in light:
         under = [other for other in kept if overlap(ruled.box, other.box)]
-        if all(isinstance(ruled, Grid) and _completes(ruled, other, tolerance) for other in under):
+        if all(isinstance(ruled, Grid) and gives_way(other, ruled) for other in under):
             kept = [other for other in kept if not any(other is one for one in under)]
             added.append(ruled)
     return [*kept, *added]
@@ -219,6 +245,24 @@ def _completes(grid: Grid, other: Grid | PartRules, tolerance: float) -> bool:
         if set().union(*within) != places:
             return False
     return len(grid.cells) > len(other.cells)
+
+
+def _marked_across(grid: Grid, other: Grid, texts: Sequence[Box], reach: float, tolerance: float) -> bool:
+    """Whether a rule that the grid has and the other has not is no rule but a mark across the table, as
+    dust on a scanner's glass leaves one down the page: it runs through a text, or sets apart a column
+    that holds none. (Where the text runs through a rule of the other too, the table is incomplete with
+    either.) A row without text is no such sign, as forms leave rows blank to fill in."""
+    if any(through_a_rule(text, cell.box, reach) for text in texts for cell in grid.cells if _centred_in(text, cell.box)):
+        return True
+    edges = {edge for cell in other.cells for edge in (cell.box[0], cell.box[2])}
+    columns = {(cell.box[0], cell.box[2]) for cell in grid.cells if cell.colspan == 1}
+    held = {(cell.box[0], cell.box[2]) for text in texts for cell in grid.cells if cell.colspan == 1 and _centred_in(text, cell.box)}
+    return any(min(abs(edge - known) for known in edges) > tolerance for column in columns - held for edge in column)
+
+
+def _centred_in(text: Box, box: Box) -> bool:
+    x, y = (text[0] + text[2]) / 2, (text[1] + text[3]) / 2
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
 
 
 def _slant(ink: np.ndarray, length: int) -> float | None:

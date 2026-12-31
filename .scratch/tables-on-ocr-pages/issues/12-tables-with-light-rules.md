@@ -81,34 +81,6 @@ A trial of the search, not the final code. On synthetic scans, contrast is a pix
 - **Where:** `grids.ruled_tables`. The search for tables among ink is run a second time on the pixels that are at least 25 grey levels darker than what is around them, and `_with_light` puts the two together.
 - **Around a pixel is a square,** 13 pixels a side at half resolution. The trial while grilling looked only up and down, or to each side. Where two rules cross, that found ink both ways and left a gap, so cells ran together: this was why contrast alone lost tables on 9 pages. With a square it does worse than grey 160 on 3 pages, so the search at grey 160 still stays.
 - **One condition was added: a light table has a top and a bottom rule.** Two of its rules run across it, and one down it, over 0.8 of its width and height at least; its sides may be open. Without it, a watermark printed in dots on a certificate gave 3 pages a false label, and broke up the clauses under it. The second longest rule across ran over 1.0 of every table's width but one's, whose rules the scan broke (0.73), and over 0.62 at most in the watermark. The dark search is unchanged. What it costs: a light table whose top or bottom rule the scan broke into short pieces comes out as lines, with no label, as before this ticket.
-- **The four samples, 159 pages,** looking at the rules alone, with the box height taken as 70 pixels:
-  - **All 4 pages of this ticket** came out as whole grids: 35, 27, 31 and 18 cells. At grey 220 two of them had fewer, 25 and 13.
-  - **One more page** gained a table, open at both its sides. Today's code already takes the outer columns of such a table in as row labels, on a made-up page with dark rules; check it here.
-  - **On 4 pages** the light grid kept every dark rule and had more cells: 17 to 20, 25 to 26, 6 to 12 and 45 to 49. The last three are ticket 13's pages.
-  - **How much contrast:** at 15, one page gained a grid of two cells that looks false; at 40, all 4 pages of this ticket lost cells.
-
-**Checks**
-- [ ] Fast tests through the conversion function, each failing without its part:
-  - a table with light rules;
-  - light rules with a shaded header;
-  - a dark and a light table on one page;
-  - a dark grid that a light rule completes;
-  - a dark grid that the light search finds only in part, which stays;
-  - light part rules, which make an incomplete table;
-  - light rules round no text, which make none.
-- [ ] A page with light rules in the synthetic corpus, with reference text.
-- [ ] A real-OCR test (`pytest -m ocr`) of a table with light rules.
-- [ ] Set the contrast on the samples with the real box heights, and record the time per page.
-- [ ] Convert the four samples before and after, and look at every page that changes. **The user's permission, given on 2026-12-30,** covers this ticket only: on this machine, no sub-agent, numbers only in the ticket, and every output deleted before the commit.
-- [ ] Run pytest, mypy, `pytest -m ocr`, the harness, and the checks in the Linux container.
-
-## Comments
-
-**2026-12-30, built on `fix/tables-with-light-rules`**
-
-- **Where:** `grids.ruled_tables`. The search for tables among ink is run a second time on the pixels that are at least 25 grey levels darker than what is around them, and `_with_light` puts the two together.
-- **Around a pixel is a square,** 13 pixels a side at half resolution. The trial while grilling looked only up and down, or to each side. Where two rules cross, that found ink both ways and left a gap, so cells ran together: this was why contrast alone lost tables on 9 pages. With a square it does worse than grey 160 on 3 pages, so the search at grey 160 still stays.
-- **One condition was added: a light table has a rule right across it, and one down it,** over 0.7 of its width and height at least. Without it, a watermark printed in dots on a certificate gave 3 pages a false label, and broke up the clauses under it. The longest rule of each side ran over 0.82 or more in every table, and 0.56 at most in the watermark. The dark search is unchanged.
 - **The four samples, 159 pages,** before and after, from one reading by PaddleOCR: 6 pages change, all checked by eye against the page.
   - **The 4 pages of this ticket** come out as tables, sideways headers in their cells and in the right order, and every tick in its column. No text is lost that was read before; two header lines that converter-engine ticket 58 notes as never read are still missing.
   - **One page's table** has its header row back inside it.
@@ -127,3 +99,13 @@ A trial of the search, not the final code. On synthetic scans, contrast is a pix
   - pytest, 1070 tests, and mypy, on Windows and in the Linux image with the working copy mounted; `pytest -m ocr` (39) and `-m slow` in the image. On Windows, `-m ocr` passed before the review's fixes and was not run again.
   - **The harness** gives the same figures as `main` on all 75 pages it had. The two new pages score as the same tables with black rules do: CER 0.0164 with 9 of 12 cells, and 0.0240 with 11 of 13.
   - **Time:** the search takes 191 ms a page at the median and 246 ms at most, against 115 ms and 130 ms before, on 30 pages of the 110-page contract.
+
+**2026-12-30, after review of PR #46**
+
+- **A real fault, fixed:** one light line across a table with dark rules was taken for a rule of it, and the light grid took the dark one's place. Dust on a scanner's glass leaves such a line down the whole page. Drawn at 16 places over a table, it lost the table on 7 pages, and split a column on 5. The condition of the top and bottom rules did not help, as the dark table's own rules met it.
+- **Now the dark table stays** when a rule of the light grid runs through a text, or sets apart a column that holds no text and that the dark table has not. No page changes at 32 places down the table and 10 across it. A row without text is no such sign, as forms leave rows blank to fill in.
+- **What it costs:** where such a line crosses a dark table that also lacks one of its own rules, the rule is not put back, as before this ticket. Nor is it where the light rules add a column that is blank from top to bottom.
+- **The four samples** were read again, with the user's permission and on the same terms: no page changes against the PR before this fix, and the same 6 change against `main`.
+- **A known limit, no worse than before:** a light frame that holds a dark table and a light one hides the light one, which comes out as lines.
+- **This file:** an older copy of the checks and comments, pasted in by mistake, was taken out.
+- **Run on the final code:** pytest, 1074 tests, and mypy, on Windows and in the Linux image with the working copy mounted; `-m ocr` (39), `-m slow` and the harness in the image. The harness gives the same figures as before the fix on all 77 pages.
