@@ -78,9 +78,10 @@ def joined_cells(page: RulePieces, texts: Sequence[Box], table: Box, unit: float
     are joined. `texts` are the boxes of the page's text, and `unit` is a box height.
 
     A rule that stops in the middle of a cell is carried on to the next line across it, when something
-    shows that it is a rule of the table: a piece in line with it on the far side of the gap, or pieces
-    of it in two rows or columns. A line to sign on inside a cell has neither, or touches no side of the
-    cell, which a piece of a broken rule does at one end. A side of the table's frame that is there over
+    shows that it is a rule of the table: a piece in line with it on the far side of the gap, or elsewhere
+    on its line a stretch still whole, or a piece that runs on through a line across it. A line to sign on
+    inside a cell has none of these, even in line with one in the next cell, or touches no side of the cell,
+    which a piece of a broken rule does at one end. A side of the table's frame that is there over
     most of its length is closed all along. None when the rules so joined still leave a space open; two of
     the boxes overlap when one is no rectangle."""
     near = _MEETING * unit
@@ -207,11 +208,15 @@ def _ruled(lines: list[_Line], places: list[float], unit: float, blocks: np.ndar
             [(start, end) for start, end in line.within(first, last) if end > first + inside and start < last - inside]
             for (first, last), inside in zip(pairwise(places), clear)
         ]
-        in_two = sum(bool(pieces) for pieces in held) > 1
-        for stretch, (pieces, (first, last), inside) in enumerate(zip(held, pairwise(places), clear)):
-            if pieces:
-                touches = [pieces[0][0] - first <= _TOUCHING * unit, last - pieces[-1][1] <= _TOUCHING * unit]
-                ruled[number, stretch] = all(touches) or (any(touches) and in_two)
+        # Whether the pieces in each stretch touch the place it starts at, and the one it ends at.
+        touches = [
+            (bool(pieces) and pieces[0][0] - first <= _TOUCHING * unit, bool(pieces) and last - pieces[-1][1] <= _TOUCHING * unit)
+            for pieces, (first, last) in zip(held, pairwise(places))
+        ]
+        runs_on = any(before and after for (_, before), (after, _) in pairwise(touches))
+        a_rule = runs_on or any(start and end for start, end in touches)
+        for stretch, ((first, last), inside) in enumerate(zip(pairwise(places), clear)):
+            ruled[number, stretch] = a_rule and any(touches[stretch])
             hidden = blocks[round(line.at), round(first + inside) : round(last - inside)]
             ruled[number, stretch] |= hidden.size > 0 and hidden.mean() >= _IN_A_BLOCK
         if number in (0, len(lines) - 1):

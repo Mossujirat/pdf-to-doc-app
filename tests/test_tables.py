@@ -8,7 +8,7 @@ from docx_reader import cells, read_docx
 from generate import SCHEDULE_CHART, SCHEDULE_CHART_REFERENCE
 from markdown_reader import page_texts
 from pdf_builder import TOP, Cell, Grid, Line, Spaced, Styled, Turn, highlighted, laid_out_grid, pdf
-from test_ocr_tables import DECORATED, DECORATED_IDS, PHOTO, PICTURED
+from test_ocr_tables import DECORATED, DECORATED_IDS, PHOTO, PICTURED, WATERMARK, WATERMARKED
 
 from pdf_to_doc import convert
 
@@ -295,6 +295,12 @@ def test_shading_that_only_decorates_a_table_gets_no_mark(rows: tuple[tuple[Cell
     [page] = markdown_pages([Grid(rows=rows, widths=(150, 100, 100))])
 
     assert page.startswith(("| ", "<table>")) and "■" not in page
+
+
+def test_a_pale_word_printed_large_across_a_table_is_no_fill() -> None:
+    [page] = markdown_pages([WATERMARK, WATERMARKED])
+
+    assert "| ค่าวัสดุ |" in page and "■" not in page
 
 
 def test_a_picture_in_a_cell_of_a_table_is_no_fill() -> None:

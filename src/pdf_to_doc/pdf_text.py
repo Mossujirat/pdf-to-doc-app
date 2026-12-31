@@ -10,6 +10,7 @@ import pymupdf
 from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, Box, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row, set_among, turned_to_read
+from pdf_to_doc.model import LARGEST_PAGE
 from pdf_to_doc.pdf_images import placed_images
 from pdf_to_doc.row_labels import down_the_page, with_row_labels
 from pdf_to_doc.thai import is_thai
@@ -266,9 +267,11 @@ def _filled_cells(page: pymupdf.Page, grids: list[Grid], in_cells: dict[GridCell
 
     if all(holds_text(cell) for grid in grids for cell in grid.cells if cell.ruled):
         return set()
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(_FILL_ZOOM, _FILL_ZOOM), colorspace=pymupdf.csGRAY, alpha=False, annots=False)
+    # A page larger than Word takes is drawn smaller, or it could fill the memory.
+    zoom = _FILL_ZOOM * min(1.0, LARGEST_PAGE / max(page.rect.width, page.rect.height))
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False, annots=False)
     grey = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
-    return filled_cells(grids, holds_text, grey, _FILL_ZOOM)
+    return filled_cells(grids, holds_text, grey, zoom)
 
 
 def _placed_table(grid: Grid, in_cells: dict[GridCell, list[_Word]], filled: set[GridCell]) -> PlacedTable:

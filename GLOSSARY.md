@@ -113,7 +113,7 @@ Text set outside a table's rules, level with one of its rows, that names the row
 _Avoid_: side text, row header
 
 **Filled cell**:
-A table cell without text whose shading is its content, such as a month in which a task runs on a schedule chart. Outputs mark it, so that it does not read as an empty cell. A cell shaded only to set off a heading, a total or an unused part of the table is not one.
+A table cell without text whose shading is its content, such as a month in which a task runs on a schedule chart. Outputs mark it, so that it does not read as an empty cell. A cell shaded only to set off a heading, a total, an unused part of the table or every other row is not one.
 _Avoid_: shaded cell, coloured cell
 
 **Check box**:

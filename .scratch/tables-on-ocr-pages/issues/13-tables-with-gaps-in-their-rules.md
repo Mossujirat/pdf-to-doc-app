@@ -93,8 +93,22 @@
 - **The harness:** the 77 pages there were give the same outputs as `main`. The new page with broken rules scores CER 0.0197 with 8 of 12 cells, against 0.0164 and 9 for the same table with whole rules; the chart 16 of 16 cells as a text page, and CER 0.0145 with 14 of 16 as a scan, every mark in its place.
 - **What is left over** is in ticket 14.
 
+**2026-12-31, after `/code-review` and `/scrutinize` on PR #47**
+
+Each was shown first on made-up pages, against `main`, and has a test that failed before its fix, but for the last.
+
+- **Lines to sign on in two cells side by side,** each drawn from one side of its cell, split the row in a table that was right before. As decided above, pieces in two columns were a sign of a rule. They are no longer enough: the line must have a stretch still whole, or a piece that runs on through a rule across it.
+- **A blank form with every other row shaded** got a mark in every shaded cell. A row filled from end to end now only decorates.
+- **One empty cell lighter than the paper,** as under correction tape, made the other empty cells of a blank form look filled. The paper is now told from what the texts lie on too.
+- **A pale word printed large across a table,** as a watermark, gave marks in cells its letters cross. A fill must now cover its cell.
+- **A very large text page** was drawn at full size to look at its fills. A table on a page of 5,000 points a side took 191 MB more; it now takes 19 MB, with the same marks. No test holds this, as it shows only in the memory used.
+- **The four samples, 159 pages,** read again with PaddleOCR on the same terms: every page gives the same Markdown as before these fixes, with its 34 marks on page 26 of the 34-page file, 15 on page 30, and no label more or fewer. The readings are deleted.
+- **Not changed:** a chart whose task names are shaded gets no marks, as the rule says. It is in ticket 14.
+- **Run on the final code:** pytest, 1128 tests, and mypy on Windows; mypy, `pytest -m ocr` (41), `-m slow` and the harness in the Linux image with the working copy mounted. The new corpus pages score as before.
+
 **Known limits**
 
+- **A line to sign on from the side of a merged cell, level with a rule beside the cell,** splits the cell. It cannot be told from a rule whose end the scan lost.
 - **Black cells that touch across two rows,** such as a task's last month over the next one's first, can hide the table from the search altogether, and it comes out as lines with no label, as before. The block takes the rules that touch it there: it is cut out only where a table is found, as joined rules make no new table.
 - **A light streak through a text** that makes a broken dark table whole by itself keeps it an incomplete table.
 - **A shadow over the only empty cells of a table** could pass for a fill.

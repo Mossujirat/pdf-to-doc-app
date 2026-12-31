@@ -562,6 +562,18 @@ def test_a_line_to_sign_on_that_stops_short_of_both_sides_of_its_cell_stays_a_ma
     assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| ลงชื่อ<br>วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
 
 
+@pytest.mark.parametrize("starts", [(0, 200), (80, 280), (0, 280)], ids=["left sides", "right sides", "outer sides"])
+def test_lines_to_sign_on_from_one_side_of_two_cells_side_by_side_stay_marks(starts: tuple[int, int]) -> None:
+    # In line with each other, they are pieces in two columns, but none runs on through the rule between them.
+    grid = Grid(rows=(("ผู้รับทุน", "ผู้ให้ทุน"), (Cell("ลงชื่อ\n\nวันที่"), "ลงชื่อ"), ("พยาน", "พยาน")), widths=(200, 200), y=TOP)
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    signing = [Grid(rows=(("",),), widths=(120,), x=LEFT + x, y=top + 30 + FONT_SIZE, heights=((0, 0.5),)) for x in starts]
+
+    pages = markdown_pages([grid, *signing], [grid])
+
+    assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| ลงชื่อ<br>วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
+
+
 def test_a_line_to_sign_on_in_a_merged_cell_level_with_a_rule_beside_it_stays_a_mark() -> None:
     grid = Grid(
         rows=(("ผู้รับทุน", "จำนวนเงิน"), (Cell("ลงชื่อ\n\nวันที่", rowspan=2), "50,000"), ("75,000",), ("พยาน", "")),
@@ -732,8 +744,16 @@ DECORATED = [
     (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "12,000", GREY), ("ค่าเดินทาง", "8,000", GREY)),
     # A band that parts the table, under a cell still to be filled in.
     (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "", "12,000"), (Cell("", colspan=3, fill=200),), ("ค่าเดินทาง", "8,000", "9,000")),
+    # A form still to be filled in, every other row of it shaded.
+    (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("", "", ""), (GREY, GREY, GREY), ("", "", ""), (GREY, GREY, GREY)),
+    # Paper that scans grey, with one empty cell lighter, as under correction tape, in a form still to be filled in.
+    (
+        tuple(Cell(text, fill=240) for text in ("รายการ", "งวดที่ 1", "งวดที่ 2")),
+        (Cell("", fill=240), Cell("", fill=255), Cell("", fill=240)),
+        (Cell("", fill=240), Cell("", fill=240), Cell("", fill=240)),
+    ),
 ]
-DECORATED_IDS = ["a total row", "a heading row", "a block that is not used", "a band across the table"]
+DECORATED_IDS = ["a total row", "a heading row", "a block that is not used", "a band across the table", "every other row", "a lighter cell"]
 
 
 @pytest.mark.parametrize("rows", DECORATED, ids=DECORATED_IDS)
@@ -743,6 +763,21 @@ def test_shading_that_only_decorates_a_scanned_table_gets_no_mark(rows: tuple[tu
     [page] = markdown_pages([grid], [grid])
 
     assert page.startswith(("| ", "<table>")) and "■" not in page
+
+
+# Forms still to be filled in, and a pale word printed large across them.
+WATERMARKED = Grid(
+    rows=(("รายการ", "งวดที่ 1", "งวดที่ 2", "งวดที่ 3"), *[(name, "", "", "") for name in ("ค่าวัสดุ", "ค่าเดินทาง", "ค่าจ้าง", "รวม")]),
+    widths=(120, 90, 90, 90),
+    y=TOP,
+)
+WATERMARK = Styled("COPY", size=160, bold=True, x=LEFT, y=TOP + 5 * ROW - 10, colour=(0.85, 0.85, 0.85))
+
+
+def test_a_pale_word_printed_large_across_a_scanned_table_is_no_fill() -> None:
+    [page] = markdown_pages([WATERMARK, WATERMARKED], [WATERMARKED])
+
+    assert page.startswith("| ") and "■" not in page
 
 
 # A table with a photo in one of its cells, and the photo: a dark building with rows of lit windows.
