@@ -127,6 +127,7 @@ Safety and quality
 - **Text pages:** by character, whose places the text layer gives. A Thai vowel or tone mark goes with the consonant it belongs to. Spaces at the ends of a marked stretch are left out.
 - **OCR pages:** by whole words, rounded outwards. Words are found as the uncertain text rules find them.
   - The converter now takes from OCR only the box of each piece of text. **Measure first** whether PaddleOCR's word boxes (`return_word_box`) are good enough on Thai, and what they cost in time. If they are not, estimate each word's place along the box from the widths of its characters.
+  - **Settled by ticket 03:** PaddleOCR's word boxes take a whole Thai line for one word, but the recogniser knows where along the line it read each character. Those places are used, and a word is marked when a mark covers a third of its width. The widths are for an engine that gives no places.
   - If the engine gives word places, they are an optional part of what the existing OCR interface returns. An engine without them still works.
   - Text from the text layer on an OCR page, such as typed text, is placed as on a text page.
 - **Marks travel with the text,** the way uncertain text does: from printed line or cell, through joining lines and repairing Thai, to positions in the block's text. They must never change how rows are grouped, joined, ordered or removed.
