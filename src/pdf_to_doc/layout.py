@@ -23,6 +23,7 @@ from pdf_to_doc.model import (
     ListItem,
     Mark,
     MarkKind,
+    Note,
     PageKind,
     Paragraph,
     Placeholder,
@@ -30,7 +31,7 @@ from pdf_to_doc.model import (
     Table,
     TableCell,
 )
-from pdf_to_doc.notes import PlacedBlock, PlacedCell, PlacedNote, with_notes
+from pdf_to_doc.notes import PlacedBlock, PlacedCell, PlacedNote, down_the_page, with_notes
 from pdf_to_doc.thai import DIGITS, MARK, THAI_CONSONANT, THAI_LETTER, THAI_WORD_START, join_lines, repair
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece, uncertain_spans
 from pdf_to_doc.words import first_word
@@ -361,23 +362,14 @@ class PageRows:
 
         return replace(self, notes=tuple(note for note in self.notes if not repeats(note)))
 
-    def without_markup(self) -> "PageRows":
-        """The page as if no one had marked anything on it, or written a note."""
-
-        def unmarked(cell: RawCell) -> RawCell:
-            return replace(cell, lines=tuple(replace(line, marks=()) for line in cell.lines))
-
-        tables = tuple(replace(table, rows=tuple(tuple(map(unmarked, row)) for row in table.rows)) for table in self.tables)
-        return replace(self, rows=tuple(replace(row, marks=()) for row in self.rows), tables=tables, marks=(), notes=())
-
 
 @dataclass(frozen=True)
 class PageContent:
     """What the outputs give for a page."""
 
     blocks: tuple[Block, ...]  # the page's notes among them
-    marks: tuple[MarkKind, ...]  # the kind of each mark that shows on the blocks' text
-    marks_over_no_text: int  # how many marks do not
+    marks: tuple[MarkKind, ...]  # the kind of each mark that shows on the blocks' text, or in a kept page's image
+    marks_over_no_text: int  # how many marks show in neither
 
 
 def page_content(pages: list[PageRows]) -> list[PageContent]:
@@ -438,6 +430,12 @@ def _in_reading_order(
         block, marks_on_block = _block(group, levels, misread_abbreviations)
         blocks.append(PlacedBlock(block, _around(group), columns[group[0].part], marks_on_block))
     blocks.extend(block for *_, block in placed)
+    if page.kind == "kept":
+        # Its image shows every mark, but of its notes only the icons. They come after all the text, not
+        # among it, as the DOCX gives them alone.
+        text = [each.block for each in blocks]
+        notes = [Note(each.text) for each in down_the_page(page.notes)]
+        return PageContent((*text, *notes), tuple(mark.kind for mark in page.marks), 0)
     shown = {mark for block in blocks for mark in block.marks}
     return PageContent(
         with_notes(blocks, page.notes, list(columns.values())),

@@ -34,15 +34,17 @@ class PageSummary:
     uncertain: int = 0  # stretches of uncertain text
     tables: int = 0  # tables that came out as tables, on an OCR page; text pages' are not counted
     incomplete_tables: int = 0
-    # Marks someone put on the page's text in a PDF program, each counted once however many lines it runs over.
+    # Marks someone put on the page's text in a PDF program, or on a kept page, whose image shows them all; each
+    # is counted once however many lines it runs over.
     highlights: int = 0
     underlines: int = 0
     strikeouts: int = 0
-    marks_over_no_text: int = 0  # marks that lie over none of the text the outputs give for the page
-    notes: int = 0  # notes someone wrote, and answers to them, each counted once
+    # Marks that lie over none of the text the outputs give for the page; none on a kept page, whose image shows them.
+    marks_over_no_text: int = 0
+    notes: int = 0  # notes someone wrote, and replies to them, each counted once
 
     def marks(self, kind: MarkKind) -> int:
-        """How many marks of the kind show on the page's text."""
+        """How many marks of the kind show on the page's text, or in a kept page's image."""
         match kind:
             case "highlight":
                 return self.highlights
@@ -80,10 +82,11 @@ class Summary:
         OCR, which were kept as images if any were, which of those had a text layer that could not be
         trusted, how many placeholders of each kind stand in for what was not transcribed, how many
         tables on OCR pages came out as tables and how many may be incomplete, and where, how much
-        text is uncertain and where, how many passages someone marked and where, how many marks lie
-        over no text and where, how many notes someone wrote and where, and, if they were, what kept
-        images were lowered to. `uncertain_marked_as`, `passages_marked_as` and `notes_marked_as`
-        say how an output marks uncertain text, each kind of marked passage, and notes."""
+        text is uncertain and where, how many passages someone marked and where, which kept
+        pages have marks, how many marks lie over no text and where, how many notes
+        someone wrote and where, and, if they were, what kept images were lowered to. `uncertain_marked_as`, `passages_marked_as` and `notes_marked_as`
+        say how an output marks uncertain text, each kind of marked passage, and notes. Only with
+        `passages_marked_as` does it say which kept pages have marks."""
         sentence = (
             f"{len(self.pages)} หน้า: "
             f"อ่านจากข้อความในไฟล์ {self.count('text')} หน้า, "
@@ -122,6 +125,11 @@ class Summary:
                 passages.append(f"{passage} ({passages_marked_as[kind]})" if passages_marked_as else passage)
         if passages:
             sentence += " ข้อความที่มีผู้ทำเครื่องหมายไว้: " + ", ".join(passages)
+            # A mark on a kept page may lie over the scan itself, which is text in no output, so that none of
+            # the markings show it.
+            in_images = [page.number for page in self.pages if page.kind == "kept" and any(map(page.marks, MARK_NAMES))]
+            if passages_marked_as and in_images:
+                sentence += f" เครื่องหมายบนภาพของหน้า {_page_ranges(in_images)} ที่เก็บเป็นภาพ ไม่ได้แสดงเป็นข้อความ"
         if over_no_text := sum(page.marks_over_no_text for page in self.pages):
             pages = _page_ranges([page.number for page in self.pages if page.marks_over_no_text])
             sentence += f" เครื่องหมายที่ไม่ได้อยู่บนข้อความใดในผลลัพธ์ {over_no_text} จุด ในหน้า {pages} ควรตรวจกับต้นฉบับ"

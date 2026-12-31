@@ -87,10 +87,6 @@ def read_pdf(
             for index, kind in enumerate(kinds)
             if kind == "ocr" and (keep_images or not _is_scan(pages[index], rows[index]))
         }
-    for index, kind in enumerate(kinds):
-        if kind == "kept":
-            # Marks and notes do not show with a kept page so far, and are not said to be missing there.
-            rows[index] = rows[index].without_markup()
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
         # read with OCR or kept. A program copies a passage into a note as this layer has it.
@@ -101,7 +97,7 @@ def read_pdf(
         progress(Progress(stage="images", current=count, total=len(kept_pages)))
         kept[index] = kept_page(pages[index])
         # The scan behind its text is the page itself, not a picture on it.
-        rows[index] = replace(rows[index], images=(), kind="kept")
+        rows[index] = replace(rows[index].without_notes_repeating_passages(), images=(), kind="kept")
     ocr_pages = [index for index, kind in enumerate(kinds) if kind == "ocr"]
     for index in ocr_pages:
         if index not in crisp:
@@ -138,7 +134,7 @@ def read_pdf(
             Page(
                 number=index + 1,
                 kind=rows[index].kind,
-                # A kept page's own text, such as a note typed over it, follows its placeholder.
+                # A kept page's own text, such as words typed over it, follows its placeholder, and then its notes.
                 blocks=(Placeholder("scan", kept[index]), *content.blocks) if index in kept else content.blocks,
                 engine=engines.get(index),
                 marks=content.marks,

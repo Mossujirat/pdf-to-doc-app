@@ -6,9 +6,11 @@ import zipfile
 from dataclasses import replace
 from typing import Literal
 
+import docx
 import pymupdf
 import pytest
-from docx_reader import block_text, read_docx
+from docx_reader import A4 as A4_PAGE
+from docx_reader import block_text, inline_images, read_docx
 from fake_ocr import FakeEngine, Sideways, UpsideDown, passage_box
 from generate import KAR_AS_KAM, scanned
 from markdown_reader import page_texts
@@ -26,6 +28,7 @@ from pdf_builder import (
     DrawnOn,
     Grid,
     Line,
+    Pasted,
     Picture,
     Reply,
     Rotated,
@@ -40,6 +43,7 @@ from pdf_builder import (
     pdf,
     remapped,
 )
+from test_kept_images import A4_EDGE_TO_EDGE
 from test_ocr_pages import THAI_LEFT, THAI_RIGHT
 from test_ocr_tables import BOXED_HEADER_ROWS, boxed_header_table
 from test_text_pages import two_columns_drawn
@@ -578,11 +582,90 @@ def test_notes_never_change_the_text_around_them() -> None:
     assert text == [block for block in expected if block]
 
 
-def test_notes_on_kept_pages_are_left_for_later() -> None:
-    scan = pdf(Scan([FIRST] * 20, dpi=50))
-    source = marked(scan, Sticky("ขอแก้", MARGIN, 100))
+# On scans kept as images
 
-    plain, with_notes = (convert(each, keep_images=True) for each in (scan, source))
 
-    assert with_notes.output == plain.output
-    assert with_notes.summary == plain.summary
+KEPT_SCAN = Scan([FIRST] * 20, dpi=50)
+
+
+def kept(source: bytes) -> ConversionResult:
+    return convert(source, to={"markdown", "docx"}, ocr=FakeEngine(), keep_images=True)
+
+
+def test_a_kept_scans_notes_follow_its_placeholder_in_markdown_and_its_image_in_word_on_a_page_of_their_own() -> None:
+    source = marked(pdf(KEPT_SCAN), Sticky("ข้างล่าง", MARGIN, 500), Sticky("ข้างบน", MARGIN, 100, replies=(Reply("ตกลง"),)))
+
+    result = kept(source)
+
+    notes = [noted("ข้างบน"), noted("ตกลง"), noted("ข้างล่าง")]
+    assert page_texts(result.outputs["markdown"].decode("utf-8")) == ["\n\n".join(["[หน้าสแกน]", *notes])]
+    word = read_docx(result.outputs["docx"])
+    assert word.layouts == [A4_EDGE_TO_EDGE, A4_PAGE]
+    [[image], shown] = word.pages
+    assert len(inline_images(image)) == 1
+    assert [block_text(block) for block in shown] == notes
+    assert notes_counted(result) == [3]
+    assert result.summary.pages[0].kind == "kept"
+
+
+@pytest.mark.parametrize("noted_page", [0, 1, 2])
+def test_a_kept_scan_adds_one_word_page_for_its_notes_and_none_without_and_no_page_is_blank(noted_page: int) -> None:
+    # Two kept pages in a row, a text page after one, and a kept page last.
+    pages: list[Scan | list[Line]] = [KEPT_SCAN, KEPT_SCAN, [SECOND], KEPT_SCAN]
+    kept_pages = [0, 1, 3]
+    source = marked(pdf(*pages), Sticky("ขอแก้", MARGIN, 100), page=kept_pages[noted_page])
+
+    data = kept(source).outputs["docx"]
+
+    word = read_docx(data)
+    shown = ["text" if page is pages[2] else "image" for page in pages]
+    shown.insert(kept_pages[noted_page] + 1, "notes")
+    assert word.layouts == [A4_EDGE_TO_EDGE if what == "image" else A4_PAGE for what in shown]
+    holds = {"image": "", "notes": noted("ขอแก้"), "text": SECOND}
+    assert [[block_text(block) for block in page] for page in word.pages] == [[holds[what]] for what in shown]
+    # An empty paragraph could fall onto a page of its own.
+    word_file = docx.Document(io.BytesIO(data))
+    assert [each for each in word_file.paragraphs if not each.text and not inline_images(each)] == []
+
+
+def test_a_kept_scans_notes_come_after_all_the_text_it_holds_also_those_on_that_text() -> None:
+    typed: list[Line] = [Styled("รับทราบ", y=600), Grid((("งวดที่ 1", "5,000 บาท"),), widths=(100, 150), y=640)]
+    scan = Scan([FIRST] * 20, overlay=typed, dpi=50)
+    source = marked(
+        pdf(scan),
+        TextMark("highlight", "รับทราบ", comment="ใครรับ"),
+        TextMark("underline", "5,000", comment="5,000"),  # says only what its passage says
+        Sticky("ขอแก้", LEFT + 220, 632),
+    )
+
+    result = kept(source)
+
+    assert page_texts(result.outputs["markdown"].decode("utf-8")) == [
+        "[หน้าสแกน]\n\n==รับทราบ==\n\n| งวดที่ 1 | <u>5,000</u> บาท |\n| --- | --- |"
+        f"\n\n{noted('ใครรับ')}\n\n{noted('ขอแก้')}"
+    ]
+    # The image shows the typed text, so the Word page after it holds the notes alone.
+    _, shown = read_docx(result.outputs["docx"]).pages
+    assert [block_text(block) for block in shown] == [noted("ใครรับ"), noted("ขอแก้")]
+
+
+def test_a_kept_page_whose_text_layer_cannot_be_trusted_still_gives_its_notes() -> None:
+    source = remapped(pdf(Scan(["การดำเนินงานตามสัญญา"] * 5, dpi=50, searchable="over")), KAR_AS_KAM)
+
+    result = kept(marked(source, Sticky("ขอแก้", MARGIN, 100)))
+
+    assert page_texts(result.outputs["markdown"].decode("utf-8")) == [f"[หน้าสแกน]\n\n{noted('ขอแก้')}"]
+    assert [(page.kind, page.untrusted_text_layer) for page in result.summary.pages] == [("kept", True)]
+
+
+def test_notes_stay_when_kept_images_are_lowered_to_fit_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = marked(pdf(Pasted(595, 842, noise_pixels=300)), Sticky("ขอแก้", MARGIN, 100))
+    full = kept(source)
+    monkeypatch.setattr("pdf_to_doc.conversion.MAX_OUTPUTS", sum(map(len, full.outputs.values())) * 2 // 3)
+
+    lowered = kept(source)
+
+    assert lowered.summary.images_lowered_to is not None
+    assert notes_counted(lowered) == [1]
+    assert read_docx(lowered.outputs["docx"]).layouts == read_docx(full.outputs["docx"]).layouts == [A4_EDGE_TO_EDGE, A4_PAGE]
+    assert page_texts(lowered.outputs["markdown"].decode("utf-8")) == page_texts(full.outputs["markdown"].decode("utf-8"))

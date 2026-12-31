@@ -137,6 +137,11 @@ def _date(written: str) -> datetime | None:
 # Placing them among the page's blocks
 
 
+def down_the_page(notes: Sequence[PlacedNote]) -> list[PlacedNote]:
+    """The notes from the top of the page down, each still followed by the replies to it."""
+    return sorted(notes, key=lambda note: (round(note.box[1]), note.box[0]))
+
+
 def with_notes(blocks: Sequence[PlacedBlock], notes: Sequence[PlacedNote], columns: Sequence[Box]) -> tuple[Block, ...]:
     """The blocks in the order they are read, each note among them as a block of its own after the one it
     belongs to, or at the end of its table's cell (see `_place`). `columns` are the boxes around the text
@@ -144,7 +149,7 @@ def with_notes(blocks: Sequence[PlacedBlock], notes: Sequence[PlacedNote], colum
     opening: list[Block] = []
     after: list[list[Block]] = [[] for _ in blocks]
     in_cells: dict[CellPlace, tuple[Note, ...]] = {}
-    for placed in sorted(notes, key=lambda note: (round(note.box[1]), note.box[0])):
+    for placed in down_the_page(notes):
         note = Note(placed.text)
         place = _place(placed, blocks, columns)
         if place is None:

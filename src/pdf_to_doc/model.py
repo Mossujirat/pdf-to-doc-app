@@ -209,8 +209,10 @@ class Page:
     kind: PageKind
     blocks: tuple[Block, ...]
     engine: str | None = None  # the OCR engine that read an OCR page
-    marks: tuple[MarkKind, ...] = ()  # the kind of each mark that shows on the page's text, however many lines it runs over
-    marks_over_no_text: int = 0  # marks that lie over none of the text the outputs give for the page
+    # The kind of each mark that shows on the page's text, however many lines it runs over, or in a kept page's image.
+    marks: tuple[MarkKind, ...] = ()
+    # Marks that lie over none of the text the outputs give for the page; none on a kept page, whose image shows them.
+    marks_over_no_text: int = 0
     # Its text layer was there but could not be trusted, so none of it was used: the page was
     # read with OCR instead, or, kept as an image, gave no text.
     untrusted_text_layer: bool = False

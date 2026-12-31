@@ -572,16 +572,29 @@ def drawn_as_boxes(source: bytes, boxes: tuple[tuple[float, float, float, float]
         return data
 
 
-def test_marks_on_kept_pages_are_not_shown_nor_said_to_be_missing() -> None:
-    # A note and a table typed over the scan, too little beside what it shows to make it a text page.
+def test_marks_on_a_kept_page_show_on_the_text_typed_over_it_and_all_are_counted() -> None:
+    # Words and a table typed over the scan, too little beside what it shows to make it a text page.
     typed: list[Line] = [Styled("รับทราบ", y=600), Grid((("งวดที่ 1", "5,000 บาท"),), widths=(100, 150), y=640)]
-    scan = pdf(Scan([CLAUSE] * 20, dpi=50, overlay=typed))
     over_the_scan = TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),))
-    source = marked(scan, over_the_scan, TextMark("strikeout", "รับทราบ"), TextMark("strikeout", "5,000 บาท"))
+    source = marked(
+        pdf(Scan([CLAUSE] * 20, dpi=50, overlay=typed), [CLAUSE]),
+        over_the_scan, TextMark("strikeout", "รับทราบ"), TextMark("underline", "5,000"),
+    )  # fmt: skip
 
-    plain, with_marks = (convert(each, keep_images=True) for each in (scan, source))
+    result = convert(source, to={"markdown", "docx"}, keep_images=True)
 
-    assert plain.summary.pages[0].kind == "kept"
-    assert "5,000 บาท" in plain.output.decode("utf-8")
-    assert with_marks.output == plain.output
-    assert with_marks.summary == plain.summary
+    markdown = result.outputs["markdown"].decode("utf-8")
+    assert page_texts(markdown)[0] == "[หน้าสแกน]\n\n~~รับทราบ~~\n\n| งวดที่ 1 | <u>5,000</u> บาท |\n| --- | --- |"
+    [page, text_page] = result.summary.pages
+    assert (page.kind, page.highlights, page.underlines, page.strikeouts, page.marks_over_no_text) == ("kept", 1, 1, 1, 0)
+    assert "ไม่ได้อยู่บนข้อความ" not in result.summary.headline()
+    # The mark over the scan itself carries none of the outputs' markings, and the summary says so.
+    said = " เครื่องหมายบนภาพของหน้า 1 ที่เก็บเป็นภาพ ไม่ได้แสดงเป็นข้อความ"
+    assert said in markdown.splitlines()[0]
+    assert said in read_docx(result.outputs["docx"]).summary.text
+
+
+def test_the_summary_says_nothing_of_marks_in_kept_pages_images_when_only_other_pages_have_marks() -> None:
+    source = marked(pdf([CLAUSE], Scan([CLAUSE] * 20, dpi=50)), TextMark("highlight", CLAUSE[:8]))
+
+    assert "เครื่องหมายบนภาพ" not in convert(source, keep_images=True).output.decode("utf-8")

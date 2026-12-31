@@ -168,6 +168,7 @@ Safety and quality
 - **The headline adds,** only for what the file has:
   - the number of highlights, underlines, strikeouts and notes, with their pages;
   - how the output marks each, in the outputs themselves, as it does for uncertain text;
+  - the kept pages that have marks, saying that those over the scan itself are not shown as text (ticket 06);
   - the number of marks that lie over no text in the output, with their pages, and advice to check the original. A picture may be under the mark, or a line that OCR missed.
 - **It counts marks as people made them:** a highlight over three lines is one.
 - **The sandbox sends the new counts only when they are not zero,** so that every other summary goes out as before. The web app checks them as whole numbers of zero or more, and takes no text.

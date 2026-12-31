@@ -1,5 +1,6 @@
 """Renders the document model as a Word file for editing, keeping its structure rather than its page
-layout. A page kept as an image is the exception: a Word page of its own, the image filling it."""
+layout. A page kept as an image is the exception: a Word page of its own, the image filling it, and
+after it a page for its notes, if it has any."""
 
 import io
 import re
@@ -83,21 +84,21 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     # The block written last, on this page or the one before, if nothing lies between: Word joins
     # tables that touch into one.
     touching: Block | None = None
-    for index, page in enumerate(document.pages):
-        kept = page.kept_image
-        # A kept page is a section of its own, and so are the other pages after it, back on A4.
+    for index, content in enumerate(_word_pages(document)):
+        kept = content if isinstance(content, KeptImage) else None
+        # A kept page's image is a section of its own, and so are the other pages after it, back on A4.
         # A section starts a new page, so its first paragraph needs no page break.
         new_section = kept is not None or writing is not a4
         if new_section:
             _end_section(word, writing)
             touching = None  # the section's end lies between
         writing = a4 if kept is None else _kept_page_section(a4, kept)
-        if kept is not None:
-            _add_page_image(word, kept, writing)
+        if isinstance(content, KeptImage):
+            _add_page_image(word, content, writing)
             continue
         first: WordParagraph | None = None
         previous: Block | None = None  # the block before on this page
-        for block in page.blocks:
+        for block in content:
             if isinstance(touching, Table) and isinstance(block, Table):
                 # Between pages, the paragraph between starts the page, so that it cannot fall onto
                 # a page of its own.
@@ -114,7 +115,7 @@ def render_docx(document: Document, summary: Summary) -> bytes:
         if new_section and first is None:
             word.add_paragraph()  # an empty page, so that the section holds something
         elif index > 0 and not new_section:
-            # Each page of the original starts a new page, at its own first paragraph. A page
+            # Each of these pages starts a new page, at its own first paragraph. A page
             # break in a paragraph of its own falls onto a page of its own when the page before
             # is full, and leaves that page blank. An empty page is an empty paragraph.
             (first or word.add_paragraph()).paragraph_format.page_break_before = True
@@ -125,6 +126,18 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     buffer = io.BytesIO()
     word.save(buffer)
     return buffer.getvalue()
+
+
+def _word_pages(document: Document) -> Iterator[KeptImage | tuple[Block, ...]]:
+    """What starts a Word page of its own, in order: the blocks of each page of the original. A kept page
+    gives its image instead, which shows its text too, and then its notes, if it has any."""
+    for page in document.pages:
+        if page.kept_image is None:
+            yield page.blocks
+            continue
+        yield page.kept_image
+        if notes := tuple(block for block in page.blocks if isinstance(block, Note)):
+            yield notes
 
 
 def _end_section(word: WordDocument, properties: CT_SectPr) -> None:
