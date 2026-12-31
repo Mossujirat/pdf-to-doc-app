@@ -7,7 +7,8 @@ import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from os.path import commonprefix
 from statistics import median
 from typing import Literal, NamedTuple, Protocol
 
@@ -35,16 +36,19 @@ from pdf_to_doc.layout import (
     set_among,
     stands_in,
     turned_box,
+    turned_point,
     turned_to_read,
     under_print,
     with_bullet,
     with_marker_spaced,
 )
 from pdf_to_doc.markers import lost_marker
+from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, ink_marks, ring_in_colour
 from pdf_to_doc.row_labels import with_row_labels
 from pdf_to_doc.thai import UPPER_MARK
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
+from pdf_to_doc.word_places import LinePlace, estimated_place, marked_words
 from pdf_to_doc.words import unknown_words, word_starts
 
 Language = Literal["th", "en"]
@@ -108,7 +112,7 @@ _UPSIDE_DOWN_CHARACTERS = 20
 # A box this many times as tall as wide, with this many characters, may be sideways text, for which the
 # page is read again, turned: PaddleOCR turns every such box before reading it. Characters are counted
 # as `_letters` does. 7 of the samples' upright OCR pages showed one.
-_TURNED_BY_THE_ENGINE = 1.5
+TURNED_BY_THE_ENGINE = 1.5
 _SIDEWAYS_CHARACTERS = 2
 # A line across the turned page, or such a box read surely, is taken for sideways text when it is read
 # this surely, holds this many characters, as upright ones up to two can stand taller than wide, and
@@ -164,6 +168,11 @@ class TextBox:
     text: str
     box: Box
     confidence: float
+    # Where each character lies on the image as it was given, though the engine straightened the box;
+    # None from an engine that does not tell, and the places are then estimated from the box.
+    place: LinePlace | None = None
+    # Where marked passages lie on the text. The converter finds them, and an engine leaves them out.
+    marks: tuple[MarkedStretch, ...] = ()
 
 
 class OcrEngine(Protocol):
@@ -287,8 +296,8 @@ def _read_upright(engine: OcrEngine, image: PageImage, boxes: tuple[TextBox, ...
 class _SidewaysBox(TextBox):
     """A line of sideways text on an upright page, its box as it lies there."""
 
-    turn: int  # how far a reader turns the page clockwise to read it: 90 or 270
-    missed: bool = False  # the first reading of the page had nothing where it lies
+    turn: int = field(kw_only=True)  # how far a reader turns the page clockwise to read it: 90 or 270
+    missed: bool = field(default=False, kw_only=True)  # the first reading of the page had nothing where it lies
 
 
 def _with_sideways_text(engine: OcrEngine, image: PageImage, boxes: tuple[TextBox, ...]) -> tuple[TextBox, ...]:
@@ -305,7 +314,7 @@ def _with_sideways_text(engine: OcrEngine, image: PageImage, boxes: tuple[TextBo
     if _runs_down(boxes):
         return boxes
     tall = [
-        box for box in boxes if _height(box) >= _TURNED_BY_THE_ENGINE * _width(box) and _letters(box) >= _SIDEWAYS_CHARACTERS
+        box for box in boxes if _height(box) >= TURNED_BY_THE_ENGINE * _width(box) and _letters(box) >= _SIDEWAYS_CHARACTERS
     ]
     read_surely = [box for box in tall if box.confidence >= _SURE_SIDEWAYS]
     turns = [turn for turn, shown in ((90, len(read_surely) < len(tall)), (270, bool(read_surely))) if shown]
@@ -317,15 +326,23 @@ def _with_sideways_text(engine: OcrEngine, image: PageImage, boxes: tuple[TextBo
 
 
 def _sideways(box: TextBox, turn: int) -> _SidewaysBox:
-    return _SidewaysBox(box.text, box.box, box.confidence, turn)
+    return _SidewaysBox(box.text, box.box, box.confidence, box.place, box.marks, turn=turn)
 
 
 def _sideways_lines(engine: OcrEngine, image: PageImage, turn: int) -> list[_SidewaysBox]:
     """The lines the engine reads across the page once it is turned `turn` degrees clockwise, surely or
     not, where they lie on the page before it is turned."""
     turned = _turned(image, turn)
+    back = 360 - turn, turned.width, turned.height
     return [
-        _SidewaysBox(box.text, turned_box(box.box, 360 - turn, turned.width, turned.height), box.confidence, turn)
+        _sideways(
+            replace(
+                box,
+                box=turned_box(box.box, *back),
+                place=box.place and box.place.moved(lambda point: turned_point(point, *back)),
+            ),
+            turn,
+        )
         for box in engine.read(turned, LANGUAGES)
         if box.text.strip() and _width(box) > _height(box)
     ]
@@ -514,6 +531,7 @@ def _ocr_page(
         texts = [box for box in read if box.text.strip()]
         unit = median(map(_line_height, texts)) if texts else 0.0
         texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
+        texts = [_with_marks(box, image, scale, text_layer.marks) for box in texts]
         layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
         reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
         pixels = _pixels(image)
@@ -634,8 +652,38 @@ def _ocr_page(
         tables=laid.tables,
         incomplete_tables=laid.incomplete_tables,
         images=pictures,
+        marks=text_layer.marks,
         kind="ocr",
     )
+
+
+def _with_marks(box: TextBox, image: PageImage, scale: float, marks: tuple[PlacedMark, ...]) -> TextBox:
+    """The box with those of the page's marks that lie on its words. The marks lie on the page as it is
+    shown, in points, and the image may be turned from it, its pixels `scale` points apart."""
+    if not marks:
+        return box
+
+    def shown(point: Point) -> Point:
+        x, y = turned_point(point, (360 - image.turn) % 360, image.width, image.height)
+        return x * scale, y * scale
+
+    place = box.place or _estimated_place(box)
+    (x0, y0), (x1, y1) = place.start, place.end
+    height = _height(box) if abs(x1 - x0) >= abs(y1 - y0) else _width(box)
+    return replace(box, marks=marked_words(box.text, place.moved(shown), height * scale, marks))
+
+
+def _estimated_place(box: TextBox) -> LinePlace:
+    """Where the box's characters lie, told by the box alone, for an engine that does not tell. Text in a
+    tall box is read down the page, as the engine reads it, unless it is known to run up it."""
+    x0, y0, x1, y1 = box.box
+    turn = box.turn if isinstance(box, _SidewaysBox) else None
+    top, foot = (_centre_across(box), y0), (_centre_across(box), y1)
+    if turn == 90:
+        return estimated_place(box.text, foot, top)
+    if turn == 270 or _height(box) >= TURNED_BY_THE_ENGINE * _width(box):
+        return estimated_place(box.text, top, foot)
+    return estimated_place(box.text, (x0, _centre(box)), (x1, _centre(box)))
 
 
 def _sure_rows_over(area: Box, boxes: tuple[TextBox, ...], layer: list[Row], scale: float) -> int:
@@ -761,9 +809,12 @@ def _split_around(text: TextBox, box: Box) -> list[TextBox] | None:
         return None
     left = text.text[:cut].rstrip().rstrip("".join(_TICK_READINGS)).rstrip()
     right = text.text[cut:].lstrip().lstrip("".join(_TICK_READINGS)).lstrip()
+    whole = len(text.text)
+    left_place = text.place and text.place.part(0, len(left))
+    right_place = text.place and text.place.part(whole - len(right), whole)
     return [
-        *([TextBox(left, (x0, y0, min(x1, box[0]), y1), text.confidence)] if left else []),
-        *([TextBox(right, (max(x0, box[2]), y0, x1, y1), text.confidence)] if right else []),
+        *([TextBox(left, (x0, y0, min(x1, box[0]), y1), text.confidence, left_place)] if left else []),
+        *([TextBox(right, (max(x0, box[2]), y0, x1, y1), text.confidence, right_place)] if right else []),
     ]
 
 
@@ -893,14 +944,16 @@ def _cell_line(line: list[TextBox], scale: float, size: float) -> CellLine:
     boxes = [turned_to_read(box.box, turn) for box in line]
     x0, x1 = boxes[0][0] * scale, max(box[2] for box in boxes) * scale
     padding = min(_BOX_PADDING * size, (x1 - x0) / 2)
+    text, marks = _joined(line)
     return CellLine(
-        text=" ".join(box.text.strip() for box in line),
+        text=text,
         x0=x0 + padding,
         x1=x1 - padding,
         centre=median((top + bottom) / 2 for _, top, _, bottom in boxes) * scale,
         size=size,
         pieces=_pieces(line),
         turn=turn,
+        marks=marks,
     )
 
 
@@ -914,12 +967,12 @@ class _LayerRow(TextBox):
     """A text-layer row as a box on the image, so that it is placed in a column with the
     boxes; sure of its text, which the text layer holds exactly."""
 
-    row: Row
+    row: Row = field(kw_only=True)
 
     @classmethod
     def of(cls, row: Row, on_image: Row, scale: float) -> "_LayerRow":
         box = (on_image.x0 / scale, on_image.y0 / scale, on_image.x1 / scale, on_image.y1 / scale)
-        return cls(row.text, box, 1.0, row)
+        return cls(row.text, box, 1.0, marks=row.marks, row=row)
 
 
 def _reading_parts(read: tuple[TextBox, ...], layer: tuple[TextBox, ...]) -> list[tuple[TextBox, ...]]:
@@ -958,8 +1011,9 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
     centre = median(_centre(box) for box in line) * scale
     half = _ROW_HEIGHT_PER_FONT_SIZE * size / 2
     gaps = [(after.box[0] - before.box[2]) * scale for before, after in zip(line, line[1:])]
+    text, marks = _joined(line)
     return Row(
-        text=" ".join(box.text.strip() for box in line),
+        text=text,
         x0=line[0].box[0] * scale,
         y0=centre - half,
         x1=line[-1].box[2] * scale,
@@ -968,7 +1022,21 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
         in_columns=any(gap > COLUMN_GAP * size for gap in gaps),
         pieces=_pieces(line),
         box_height=median(map(_line_height, line)) * scale,
+        marks=marks,
     )
+
+
+def _joined(line: list[TextBox]) -> tuple[str, tuple[MarkedStretch, ...]]:
+    """The text of a printed line's boxes, joined with spaces, and where marked passages lie on it."""
+    texts: list[str] = []
+    marks: list[MarkedStretch] = []
+    start = 0  # where the box's text starts
+    for box in line:
+        texts.append(box.text.strip())
+        led_by = len(box.text) - len(box.text.lstrip())
+        marks += [stretch.moved(start - led_by) for stretch in box.marks]
+        start += len(texts[-1]) + 1
+    return " ".join(texts), tuple(marks)
 
 
 def _line_with_marker_spaced(line: list[TextBox]) -> list[TextBox]:
@@ -977,7 +1045,7 @@ def _line_with_marker_spaced(line: list[TextBox]) -> list[TextBox]:
     first = line[0]
     if isinstance(first, _LayerRow):
         return line
-    return [replace(first, text=with_marker_spaced(first.text)), *line[1:]]
+    return [_with_text(first, with_marker_spaced(first.text)), *line[1:]]
 
 
 def _line_with_marker_found(line: list[TextBox], pixels: np.ndarray, size: float) -> list[TextBox]:
@@ -988,7 +1056,21 @@ def _line_with_marker_found(line: list[TextBox], pixels: np.ndarray, size: float
     first = line[0]
     if isinstance(first, _LayerRow | _SidewaysBox) or first.text in (TICKED, EMPTY) or not lost_marker(pixels, first.box, size):
         return line
-    return [replace(first, text=with_bullet(first.text)), *line[1:]]
+    return [_with_text(first, with_bullet(first.text)), *line[1:]]
+
+
+def _with_text(box: TextBox, text: str) -> TextBox:
+    """The box with its text as `text` has it, a list marker or the space after one put in at its start,
+    the passages marked on it still on the same words."""
+    put_in = len(text) - len(box.text)
+    same = len(commonprefix([box.text[::-1], text[::-1]]))  # how much of its end is as it was
+    changed = len(box.text) - same
+
+    def now(position: int) -> int:
+        return position + put_in if position > changed else position
+
+    marks = tuple(replace(stretch, start=now(stretch.start + 1) - 1, end=now(stretch.end)) for stretch in box.marks)
+    return replace(box, text=text, marks=marks)
 
 
 def _reads_better(boxes: tuple[TextBox, ...], row: Row, scale: float) -> bool:

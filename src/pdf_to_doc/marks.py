@@ -69,7 +69,7 @@ class MarkedStretch:
         return replace(self, start=self.start + by, end=self.end + by)
 
 
-def _covered(upright: Upright, shapes: Iterable[Shape]) -> bool:
+def covers(shapes: Iterable[Shape], upright: Upright) -> bool:
     """Whether the shapes together cover enough of a character's height."""
     share = reached = 0.0
     for start, end in sorted(part for shape in shapes if (part := _within(upright, shape))):
@@ -204,17 +204,23 @@ def marked_stretches(
         covered = False
         for position, (char, upright) in enumerate(zip(text, uprights)):
             if not (position and (is_thai_mark(char) or char in INVISIBLE)):
-                covered = upright is not None and _covered(upright, shapes)
+                covered = upright is not None and covers(shapes, upright)
             if covered:
                 spans.append((position, position + 1))
-        for start, end in merged(text, spans):
-            while start < end and _unseen(text[start]):
-                start += 1
-            while end > start and _unseen(text[end - 1]):
-                end -= 1
-            if start < end:
-                stretches.append(MarkedStretch(mark, start, end))
+        stretches += stretches_on(text, mark, spans)
     return tuple(stretches)
+
+
+def stretches_on(text: str, mark: PlacedMark, spans: list[Span]) -> Iterator[MarkedStretch]:
+    """The stretches of a printed line's text that the mark covers, `spans` being what it covers piece
+    by piece: pieces that touch or lie only spaces apart made one, and spaces at the ends left out."""
+    for start, end in merged(text, spans):
+        while start < end and _unseen(text[start]):
+            start += 1
+        while end > start and _unseen(text[end - 1]):
+            end -= 1
+        if start < end:
+            yield MarkedStretch(mark, start, end)
 
 
 def _unseen(char: str) -> bool:

@@ -83,8 +83,8 @@ def read_pdf(
             if kind == "ocr" and (keep_images or not _is_scan(pages[index], rows[index]))
         }
     for index, kind in enumerate(kinds):
-        if kind != "text":
-            # Marks show on text pages only so far, and are not said to be missing on other pages.
+        if kind == "kept":
+            # Marks do not show on a kept page's text so far, and are not said to be missing there.
             rows[index] = rows[index].without_marks()
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
@@ -121,7 +121,9 @@ def read_pdf(
         # Only a scan holds pictures in its image; another OCR page's are images of their own.
         if finder is None and index not in crisp:
             finder = pictures()
-        image = _page_image(pages[index], rows[index], index in crisp)
+        # A strikeout runs through the letters it lies on, and a highlight changes their ground.
+        with marks_hidden([pages[index]]):
+            image = _page_image(pages[index], rows[index], index in crisp)
         rows[index] = read_page(engine, image, rows[index], None if index in crisp else finder)
         engines[index] = engine.name
     return Document(

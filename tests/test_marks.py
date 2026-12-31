@@ -7,7 +7,6 @@ from typing import Literal
 import pymupdf
 import pytest
 from docx_reader import paragraphs, read_docx, runs
-from fake_ocr import FakeEngine
 from markdown_reader import page_texts
 from pdf_builder import (
     HIDDEN,
@@ -573,18 +572,16 @@ def drawn_as_boxes(source: bytes, boxes: tuple[tuple[float, float, float, float]
         return data
 
 
-def test_marks_on_other_pages_than_text_pages_are_not_shown_nor_said_to_be_missing() -> None:
+def test_marks_on_kept_pages_are_not_shown_nor_said_to_be_missing() -> None:
     # A note and a table typed over the scan, too little beside what it shows to make it a text page.
     typed: list[Line] = [Styled("รับทราบ", y=600), Grid((("งวดที่ 1", "5,000 บาท"),), widths=(100, 150), y=640)]
-    printed = [CLAUSE] * 20
-    scan = pdf(Scan(printed, dpi=50, overlay=typed))
+    scan = pdf(Scan([CLAUSE] * 20, dpi=50, overlay=typed))
     over_the_scan = TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),))
     source = marked(scan, over_the_scan, TextMark("strikeout", "รับทราบ"), TextMark("strikeout", "5,000 บาท"))
 
-    for keep_images in (False, True):
-        plain, with_marks = (convert(each, ocr=FakeEngine(printed), keep_images=keep_images) for each in (scan, source))
-        assert plain.summary.pages[0].kind == ("kept" if keep_images else "ocr")
-        # On an OCR page, a table is what the engine reads of the page's image, and this one reads none.
-        assert ("5,000 บาท" in plain.output.decode("utf-8")) == keep_images
-        assert with_marks.output == plain.output
-        assert with_marks.summary == plain.summary
+    plain, with_marks = (convert(each, keep_images=True) for each in (scan, source))
+
+    assert plain.summary.pages[0].kind == "kept"
+    assert "5,000 บาท" in plain.output.decode("utf-8")
+    assert with_marks.output == plain.output
+    assert with_marks.summary == plain.summary

@@ -12,7 +12,7 @@ from math import ceil
 from statistics import median
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
-from pdf_to_doc.marks import MarkedStretch, PlacedMark, marks_in_block
+from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point, marks_in_block
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
     FILLED_CELL,
@@ -227,6 +227,12 @@ def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
     return box
 
 
+def turned_point(point: Point, turn: int, width: float, height: float) -> Point:
+    """Where a point lies once the page or image is turned, as for `turned_box`."""
+    x, y, _, _ = turned_box((*point, *point), turn, width, height)
+    return x, y
+
+
 def turned_to_read(box: Box, turn: int) -> Box:
     """Where a box of sideways text lies once the page is turned `turn` degrees clockwise to read it:
     how far along its line and down from line to line, measured from no place in particular, so only
@@ -384,10 +390,10 @@ def _in_reading_order(
         as_read, marks = _table(table, misread_abbreviations)
         placed.append((_table_place(table, groups), table.top, as_read))
         shown |= marks
-    placed += [
-        (_table_place(table, groups), table.top, _incomplete_table(table, misread_abbreviations))
-        for table in page.incomplete_tables
-    ]
+    for incomplete in page.incomplete_tables:
+        printed, marks = _incomplete_table(incomplete, misread_abbreviations)
+        placed.append((_table_place(incomplete, groups), incomplete.top, printed))
+        shown |= marks
     placed += [
         (_place(image.top, groups), image.top, placeholder)
         for image in page.images
@@ -500,12 +506,19 @@ def _table(placed: PlacedTable, misread_abbreviations: Set[str]) -> tuple[Table,
     return Table(rows=tuple(tuple(cell for cell, _ in row) for row in rows)), shown
 
 
-def _incomplete_table(placed: PlacedIncompleteTable, misread_abbreviations: Set[str]) -> IncompleteTable:
-    """The incomplete table as a reader takes it: each printed line a paragraph of its own."""
-    texts = [(repair(row.text), row) for row in placed.rows]
-    return IncompleteTable(
-        rows=tuple(Paragraph(text, _uncertain(text, [row], misread_abbreviations)) for text, row in texts if text)
-    )
+def _incomplete_table(
+    placed: PlacedIncompleteTable, misread_abbreviations: Set[str]
+) -> tuple[IncompleteTable, Set[PlacedMark]]:
+    """The incomplete table as a reader takes it, each printed line a paragraph of its own, and the marks
+    that show on its text."""
+    rows: list[Paragraph] = []
+    shown: set[PlacedMark] = set()
+    for row in placed.rows:
+        if text := repair(row.text):
+            marks, shown_on_row = _marks(text, [row])
+            rows.append(Paragraph(text, _uncertain(text, [row], misread_abbreviations), marks))
+            shown |= shown_on_row
+    return IncompleteTable(rows=tuple(rows)), shown
 
 
 def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> tuple[TableCell, Set[PlacedMark]]:

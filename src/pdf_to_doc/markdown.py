@@ -3,6 +3,7 @@
 import html
 import re
 from collections.abc import Callable
+from typing import Literal
 
 from pdf_to_doc.model import (
     Block,
@@ -23,15 +24,17 @@ from pdf_to_doc.model import (
 from pdf_to_doc.summary import Summary
 
 
-# What goes around each kind of marked passage, the outermost first where a stretch of text has several,
-# and around uncertain text, inside them all. By CommonMark's rules, "~~" between a letter, which Thai
-# has where English has a space, and the "<" of a tag opens nothing, so a strikeout goes inside an underline.
+# What goes around each kind of marked passage, and around uncertain text.
 _AROUND_MARKS: dict[MarkKind, tuple[str, str]] = {
     "underline": ("<u>", "</u>"),
     "highlight": ("==", "=="),
     "strikeout": ("~~", "~~"),
 }
 _AROUND_UNCERTAIN = ("<mark>", "</mark>")
+# Which of them goes outside the others where a stretch of text has several, the outermost first. By
+# CommonMark's rules, "~~" between a letter, which Thai has where English has a space, and the "<" of
+# a tag opens nothing, and viewers that know "==" read it alike, so the tags go outside both.
+_NESTING: tuple[MarkKind | Literal["uncertain"], ...] = ("underline", "uncertain", "highlight", "strikeout")
 
 
 def render_markdown(document: Document, summary: Summary) -> str:
@@ -79,9 +82,11 @@ def _marked(
     text wrapped in its markings. They always nest: where two overlap in part, the inner one is
     closed and opened again. No marking starts or ends at a space, where Markdown would not read it."""
     layers = [
-        (around, [(mark.start, mark.end) for mark in marks if mark.kind == kind]) for kind, around in _AROUND_MARKS.items()
+        (_AROUND_UNCERTAIN, list(uncertain))
+        if kind == "uncertain"
+        else (_AROUND_MARKS[kind], [(mark.start, mark.end) for mark in marks if mark.kind == kind])
+        for kind in _NESTING
     ]
-    layers.append((_AROUND_UNCERTAIN, list(uncertain)))
 
     def wrapped(start: int, end: int, layer: int) -> str:
         if layer == len(layers):

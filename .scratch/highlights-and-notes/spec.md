@@ -151,6 +151,7 @@ Safety and quality
 
 - **Markdown:**
   - Highlight, strikeout, underline and `<mark>` always nest, never cross. Where stretches overlap in part, the inner one is closed and opened again.
+  - From the outside in: `<u>`, `<mark>`, `==`, `~~`. By CommonMark's rules, `~~` between a Thai letter and the `<` of a tag opens nothing, and viewers that know `==` read it alike, so the tags go outside both (ticket 04).
   - Text escaping in tables is as it is today. A note in a cell comes after a `<br>`.
   - A literal `==` or `~~` in the original is not escaped, as no other Markdown is today.
 - **DOCX:**

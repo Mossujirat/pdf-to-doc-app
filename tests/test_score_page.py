@@ -269,3 +269,14 @@ def test_a_line_break_kept_in_a_cell_counts_the_same_on_both_sides() -> None:
 
     assert score_page(output=reference, reference=reference).cells_right == 4
     assert score_page(output=glued, reference=reference).cells_right == 3
+
+
+def test_highlights_that_close_and_open_again_at_a_tag_are_not_scored() -> None:
+    # As the converter writes a passage with uncertain text in it.
+    passage = "ต้อง==ส่ง==<mark>==งาน==</mark>==ภายใน==<u>~~เจ็ด~~</u>~~วัน~~"
+    table = f"<table><tr><td>{passage}</td><td>a == b</td></tr></table>"
+
+    score = score_page(output=f"{passage}\n\n{table}", reference="ต้องส่งงานภายในเจ็ดวัน\n\n| ต้องส่งงานภายในเจ็ดวัน | a == b |\n| --- | --- |")
+
+    assert score.edits == 0
+    assert (score.cells, score.cells_right) == (2, 2)
