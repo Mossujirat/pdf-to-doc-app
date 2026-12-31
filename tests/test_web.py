@@ -218,25 +218,28 @@ def test_the_finished_table_notes_tables_and_incomplete_tables_apart_from_placeh
     assert "ควรตรวจ 1 หน้า" in page
 
 
-def test_the_finished_table_notes_marks_and_tags_only_a_page_with_one_over_no_text() -> None:
+def test_the_finished_table_counts_marks_and_notes_and_tags_only_a_page_with_a_mark_over_no_text() -> None:
     common = b'"engine": null, "untrusted_text_layer": false, "placeholders": [], "uncertain": 0, "tables": 0, "incomplete_tables": 0'
     summary = (
         b'{"event": "summary", "pages": ['
         b'{"number": 1, "kind": "text", ' + common + b', "highlights": 2, "underlines": 1, "strikeouts": 3}, '
-        b'{"number": 2, "kind": "text", ' + common + b', "highlights": 1, "marks_over_no_text": 1}, '
-        b'{"number": 3, "kind": "text", ' + common + b"}]}"
+        b'{"number": 2, "kind": "text", ' + common + b', "highlights": 1, "marks_over_no_text": 1, "notes": 1}, '
+        b'{"number": 3, "kind": "text", ' + common + b"}, "
+        b'{"number": 4, "kind": "text", ' + common + b', "notes": 2}]}'
     )
     with browser(ScriptedSandbox([summary], Ended(0, b"markdown 0\n"))) as client:
         link = upload(client, pdf(["หน้าแรก"]))
 
         assert ended_state(client, link) == "finished"
         page = client.get(link).text
+    assert "โน้ตที่มีผู้เขียนไว้ 3 จุด ในหน้า 2, 4" in page
     assert "ข้อความที่มีผู้ทำเครื่องหมายไว้: ไฮไลต์ 3 จุด ในหน้า 1–2, ขีดเส้นใต้ 1 จุด ในหน้า 1, ขีดฆ่า 3 จุด ในหน้า 1" in page
     assert "เครื่องหมายที่ไม่ได้อยู่บนข้อความใดในผลลัพธ์ 1 จุด ในหน้า 2 ควรตรวจกับต้นฉบับ" in page
     assert page_rows(page) == [
         ["หน้า 1", "ข้อความในไฟล์", "ไฮไลต์ 2 · ขีดเส้นใต้ 1 · ขีดฆ่า 3"],
-        ["หน้า 2", "ข้อความในไฟล์", "ตรวจ ไฮไลต์ 1 · เครื่องหมายไม่อยู่บนข้อความ 1"],
+        ["หน้า 2", "ข้อความในไฟล์", "ตรวจ ไฮไลต์ 1 · เครื่องหมายไม่อยู่บนข้อความ 1 · โน้ต 1"],
         ["หน้า 3", "ข้อความในไฟล์", "–"],
+        ["หน้า 4", "ข้อความในไฟล์", "โน้ต 2"],
     ]
     assert "ควรตรวจ 1 หน้า" in page
 
@@ -438,7 +441,7 @@ SUMMARY = b'{"event": "summary", "pages": []}'
                 Ended(0, b"markdown 0\n"),
                 id=f"{name} of {count}",
             )
-            for name in ("highlights", "underlines", "strikeouts", "marks_over_no_text")
+            for name in ("highlights", "underlines", "strikeouts", "marks_over_no_text", "notes")
             for count in ("-1", "1.5", "true", "null", '"ผู้รับทุนตกลง"')
         ),
         pytest.param([SUMMARY], Ended(0, b"markdown 99\nshort"), id="a part shorter than it says"),

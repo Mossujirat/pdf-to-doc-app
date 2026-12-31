@@ -2,6 +2,7 @@
 and events on stderr, one JSON object per line."""
 
 import io
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,7 @@ import docx_reader
 import markdown_reader
 import pytest
 from fake_ocr import FailingEngine, FakeEngine
-from pdf_builder import Scan, TextMark, marked, pdf, protected
+from pdf_builder import Reply, Scan, Sticky, TextMark, marked, pdf, protected
 from sandbox_reader import events, parts
 from word_builder import Image, PageBreak, document, legacy_doc
 
@@ -126,6 +127,19 @@ def test_marks_are_reported_by_their_counts_on_the_pages_that_have_any() -> None
 
     counts = [{"highlights": 2, "strikeouts": 1}, {"marks_over_no_text": 1}]
     assert summary["pages"] == [page | marks for page, marks in zip(without["pages"], counts, strict=True)]
+
+
+def test_notes_are_reported_by_their_count_and_never_by_what_they_say() -> None:
+    plain = pdf(["ผู้รับจ้างต้องส่งงานภายในเจ็ดวัน"], ["หน้าที่สอง"])
+    source = marked(plain, Sticky("ขอเลื่อนส่ง urgent", 500, 90, replies=(Reply("ตกลง agreed"),)))
+
+    ran = sandbox(source)
+    [*_, without] = sandbox(plain).events
+
+    assert ran.events[-1]["pages"] == [page | notes for page, notes in zip(without["pages"], [{"notes": 2}, {}], strict=True)]
+    assert "ขอเลื่อนส่ง urgent" in ran.parts["markdown"].decode("utf-8")
+    events = json.dumps(ran.events, ensure_ascii=False)
+    assert not any(word in events for word in ("ขอเลื่อนส่ง", "urgent", "ตกลง", "agreed"))
 
 
 # Refusals: the exit codes are the CLI's

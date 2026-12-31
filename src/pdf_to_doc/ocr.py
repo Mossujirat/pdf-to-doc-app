@@ -609,7 +609,7 @@ def _ocr_page(
             part_rows += [
                 replace(_row([box], scale, size), stands_apart=True) for box in missed if _nearest(parts, box) == number
             ]
-            part_rows.sort(key=lambda row: row.y0)
+            part_rows = sorted((replace(row, part=number) for row in part_rows), key=lambda row: row.y0)
             first = next((index for index, row in enumerate(part_rows) if not row.stands_apart), None)
             if len(parts) > 1 and first is not None:
                 part_rows[first] = replace(part_rows[first], starts_block=True)
@@ -653,6 +653,9 @@ def _ocr_page(
         incomplete_tables=laid.incomplete_tables,
         images=pictures,
         marks=text_layer.marks,
+        notes=tuple(
+            replace(note, box=turned_box(note.box, image.turn, text_layer.width, text_layer.height)) for note in text_layer.notes
+        ),
         kind="ocr",
     )
 

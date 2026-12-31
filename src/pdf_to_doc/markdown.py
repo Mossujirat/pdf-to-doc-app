@@ -13,6 +13,7 @@ from pdf_to_doc.model import (
     ListItem,
     Mark,
     MarkKind,
+    Note,
     Paragraph,
     Span,
     Table,
@@ -42,6 +43,7 @@ def render_markdown(document: Document, summary: Summary) -> str:
     headline = summary.headline(
         f"ครอบไว้ด้วย `{_AROUND_UNCERTAIN[0]}`",
         {kind: f"ครอบไว้ด้วย `{opening}`" for kind, (opening, _) in _AROUND_MARKS.items()},
+        f"แสดงเป็น `{Note('…').label}`",
     )
     parts = [f"> **สรุปการแปลง** {headline}"]
     for page in document.pages:
@@ -69,6 +71,8 @@ def _render_block(block: Block) -> str:
         return "\n\n".join([block.label, *(_render_block(row) for row in block.rows)])
     if isinstance(block, Paragraph):
         return _marked(block.text, uncertain_text(block), marks_on(block))
+    if isinstance(block, Note):
+        return block.label
     return block.text
 
 
@@ -149,8 +153,9 @@ def _html_table(table: Table) -> str:
 
 def _cell(cell: TableCell, escaped: Callable[[str], str]) -> str:
     """A cell's text, escaped as its table needs, with its marked passages and uncertain text in their
-    markings, and a <br> where it keeps a line break."""
-    return _marked(cell.text, uncertain_text(cell), marks_on(cell), escaped).replace("\n", "<br>")
+    markings, and a <br> where it keeps a line break and before each of its notes."""
+    text = _marked(cell.text, uncertain_text(cell), marks_on(cell), escaped).replace("\n", "<br>")
+    return "<br>".join([*([text] if text else []), *(escaped(note.label) for note in cell.notes)])
 
 
 _PAGE_MARKER = re.compile(r"^<!-- page (\d+) -->$", re.MULTILINE)

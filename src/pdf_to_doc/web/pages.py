@@ -625,29 +625,31 @@ def _page_rows(conversion: Conversion) -> str:
     """A finished conversion's pages: how each was read, or that it was kept as an image, and what
     on it the visitor should check. A page with uncertain text, an incomplete table or a mark
     over no text is tagged to check, as the summary's headline says. Tables on OCR pages are noted
-    apart from placeholders. Marks over text are noted, but give nothing to check."""
+    apart from placeholders. Marks over text and notes are noted, but give nothing to check."""
     assert conversion.summary is not None
     rows = []
     for page in conversion.summary.pages:
         read = {"text": "ข้อความในไฟล์", "ocr": "อ่านด้วย OCR", "kept": "เก็บเป็นภาพ"}[page.kind]
-        notes = []
+        remarks = []
         if page.untrusted_text_layer:
             # A kept page's untrusted text layer is dropped; any other page's is read again with OCR.
-            notes.append(f"ข้อความในไฟล์ผิด {'จึงไม่ได้นำมาใช้' if page.kind == 'kept' else 'จึงอ่านด้วย OCR'}")
+            remarks.append(f"ข้อความในไฟล์ผิด {'จึงไม่ได้นำมาใช้' if page.kind == 'kept' else 'จึงอ่านด้วย OCR'}")
         if page.uncertain:
-            notes.append(f"ไม่แน่ใจ {page.uncertain} จุด")
+            remarks.append(f"ไม่แน่ใจ {page.uncertain} จุด")
         if page.tables:
-            notes.append(f"ตาราง {page.tables}")
+            remarks.append(f"ตาราง {page.tables}")
         if page.incomplete_tables:
-            notes.append(f"{IncompleteTable.name} {page.incomplete_tables}")
+            remarks.append(f"{IncompleteTable.name} {page.incomplete_tables}")
         for kind in dict.fromkeys(page.placeholders):
-            notes.append(f"{Placeholder(kind).name} {page.placeholders.count(kind)}")
+            remarks.append(f"{Placeholder(kind).name} {page.placeholders.count(kind)}")
         for mark, name in MARK_NAMES.items():
             if count := page.marks(mark):
-                notes.append(f"{name} {count}")
+                remarks.append(f"{name} {count}")
         if page.marks_over_no_text:
-            notes.append(f"เครื่องหมายไม่อยู่บนข้อความ {page.marks_over_no_text}")
-        noted = escape(" · ".join(notes)) if notes else '<span class="none">–</span>'
+            remarks.append(f"เครื่องหมายไม่อยู่บนข้อความ {page.marks_over_no_text}")
+        if page.notes:
+            remarks.append(f"โน้ต {page.notes}")
+        noted = escape(" · ".join(remarks)) if remarks else '<span class="none">–</span>'
         if _to_check(page):
             noted = f'<span class="chip chip--warn">ตรวจ</span> {noted}'
         rows.append(f'<tr><th scope="row">หน้า {page.number}</th><td>{read}</td><td>{noted}</td></tr>')

@@ -142,7 +142,7 @@ Safety and quality
 
 - **A comment on a mark** follows the block that holds the end of the passage.
 - **Any other note** follows the block it is beside: the one its icon is level with, in the same column. With none level with it, it follows the nearest one above, or comes first on the page if there is none.
-- **In a table,** it goes at the end of the cell it lies in or whose text it marks. In an incomplete table, it follows the whole table.
+- **In a table,** it goes at the end of the cell it lies in or whose text it marks. In an incomplete table, it follows the whole table, and so does a comment on a shape drawn round several rows of any table.
 - **Replies** follow the note they answer, oldest first, each as a note of its own.
 - **When the text it is beside is left out as page furniture,** the note still comes out, where that text would have been.
 - **Its text** goes through the same Thai repair as other text. Its line breaks become spaces, so that the label holds one line.

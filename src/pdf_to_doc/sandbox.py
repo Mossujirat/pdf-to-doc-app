@@ -21,8 +21,8 @@ from pdf_to_doc.ocr_models import ModelsMissing
 from pdf_to_doc.progress import Opened, Progress
 
 KEEP_IMAGES_VARIABLE = "PDF_TO_DOC_KEEP_IMAGES"
-# A page's counts of marks, as `PageSummary` names them.
-_MARK_COUNTS = ("highlights", "underlines", "strikeouts", "marks_over_no_text")
+# A page's counts of marks and notes, as `PageSummary` names them.
+_MARKUP_COUNTS = ("highlights", "underlines", "strikeouts", "marks_over_no_text", "notes")
 
 
 def keep_images_setting(keep_images: bool) -> str:
@@ -81,9 +81,9 @@ def run(
         # images could be: what the web app reads is checked field by field.
         del summary["images_lowered_to"]
     for page in summary["pages"]:
-        for count in _MARK_COUNTS:
+        for count in _MARKUP_COUNTS:
             if not page[count]:
-                del page[count]  # likewise, only a page with marks says how many
+                del page[count]  # likewise, only a page with marks or notes says how many
     _send(stderr, {"event": "summary", **summary})
     for name, output in result.outputs.items():
         stdout.write(f"{name} {len(output)}\n".encode("ascii") + output)

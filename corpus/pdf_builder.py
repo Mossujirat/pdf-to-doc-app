@@ -29,7 +29,9 @@ For intake tests, `protected` encrypts a built PDF, which gives different bytes 
 every run, and `grown_to` pads one to an exact size. `remapped` rewrites a built
 PDF's fonts so that its text layer reports some characters as others. `highlighted`
 fills a box over a built PDF's first page, and `marked` marks passages on it with a
-PDF program's own tools: a `TextMark` with its text tools, a `Stroke` with a pen.
+PDF program's own tools: a `TextMark` with its text tools, a `Stroke` with a pen. It also
+puts notes on it: a `Sticky`, a comment on a mark, a `DrawnOn` shape with one, and each
+`Reply` to them; and `Typed` text.
 """
 
 import re
@@ -443,6 +445,60 @@ TextMarkKind = Literal["highlight", "underline", "squiggly", "strikeout"]
 HIDDEN, NO_VIEW = 2, 32
 
 
+# Who wrote every comment, when and about what, as PDF programs record. No output may show them.
+AUTHOR, WRITTEN, SUBJECT = "สมศักดิ์ ผู้ตรวจ", "D:20260105093000+07'00'", "หัวเรื่องของโน้ต"
+
+
+@dataclass(frozen=True)
+class Reply:
+    """What someone answered to a note in a PDF program. A review `state`, such as "Accepted", is one
+    that the program writes itself. One `grouped` with a note is no answer: it is one more
+    annotation of the same note, whose own text PDF programs do not show."""
+
+    text: str
+    written: str = WRITTEN
+    state: bool = False
+    grouped: bool = False
+    replies: tuple["Reply", ...] = ()
+    flags: int = 4
+
+
+@dataclass(frozen=True)
+class Sticky:
+    """A sticky note: on the page only an icon, `STICKY_SIZE` points a side, its top left corner at `x`, `y`."""
+
+    text: str
+    x: float
+    y: float
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
+STICKY_SIZE = 20
+
+
+@dataclass(frozen=True)
+class DrawnOn:
+    """A shape drawn on the page in a PDF program within a box (x0, y0, x1, y1), or the caret that
+    marks where text is to be inserted, at the box's foot; with a comment on it."""
+
+    kind: Literal["circle", "caret"]
+    box: tuple[float, float, float, float]
+    comment: str
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
+@dataclass(frozen=True)
+class Typed:
+    """Text typed straight onto the page in a PDF program, in Latin letters and digits, in a box."""
+
+    text: str
+    box: tuple[float, float, float, float]
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
 @dataclass(frozen=True)
 class TextMark:
     """A mark made with a PDF program's text tools: over a passage, however many lines it runs
@@ -451,6 +507,8 @@ class TextMark:
     kind: TextMarkKind
     over: str | tuple[tuple[float, float, float, float], ...]
     flags: int = 4  # printed, as PDF programs set
+    comment: str = ""
+    replies: tuple[Reply, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -462,10 +520,12 @@ class Stroke:
     width: float
     highlighter: bool = True
     flags: int = 4
+    comment: str = ""
+    replies: tuple[Reply, ...] = ()
 
 
-def marked(source: bytes, *marks: TextMark | Stroke, page: int = 0) -> bytes:
-    """The same PDF, with the marks on one of its pages as annotations."""
+def marked(source: bytes, *marks: TextMark | Stroke | Sticky | DrawnOn | Typed, page: int = 0) -> bytes:
+    """The same PDF, with the marks and notes on one of its pages as annotations."""
     doc = pymupdf.open(stream=source, filetype="pdf")
     on = doc[page]
     for mark in marks:
@@ -477,14 +537,42 @@ def marked(source: bytes, *marks: TextMark | Stroke, page: int = 0) -> bytes:
             annotation.update(opacity=0.5 if mark.highlighter else 1)
             if mark.highlighter:
                 doc.xref_set_key(annotation.xref, "IT", "/InkHighlight")
+        elif isinstance(mark, Sticky):
+            icon = pymupdf.Rect(mark.x, mark.y, mark.x + STICKY_SIZE, mark.y + STICKY_SIZE) * on.derotation_matrix
+            annotation = on.add_text_annot(icon.tl, mark.text)
+        elif isinstance(mark, Typed):
+            annotation = on.add_freetext_annot(pymupdf.Rect(mark.box) * on.derotation_matrix, mark.text, fontsize=12, rotate=on.rotation)
+        elif isinstance(mark, DrawnOn):
+            box = pymupdf.Rect(mark.box) * on.derotation_matrix
+            annotation = on.add_circle_annot(box) if mark.kind == "circle" else on.add_caret_annot(box.bl)
         else:
             boxes = passage_boxes(on, mark.over) if isinstance(mark.over, str) else mark.over
             quads = [pymupdf.Rect(box).quad * on.derotation_matrix for box in boxes]
             annotation = getattr(on, f"add_{mark.kind}_annot")(quads=quads)
+        comment = "" if isinstance(mark, Sticky | Typed) else mark.comment
+        if comment or isinstance(mark, Sticky):
+            annotation.set_info(content=comment, title=AUTHOR, creationDate=WRITTEN, modDate=WRITTEN, subject=SUBJECT)
         annotation.set_flags(mark.flags)
+        for reply in mark.replies:
+            _reply(on, annotation, reply)
     data: bytes = doc.tobytes(garbage=3, deflate=True, no_new_id=True)
     doc.close()
     return data
+
+
+def _reply(page: pymupdf.Page, to: pymupdf.Annot, reply: Reply) -> None:
+    """The reply, and those to it, as annotations that say what they answer."""
+    annotation = page.add_text_annot(to.rect.tl, reply.text)
+    annotation.set_info(title=AUTHOR, creationDate=reply.written, modDate=reply.written, subject=SUBJECT)
+    annotation.set_flags(reply.flags)
+    annotation.set_irt_xref(to.xref)
+    if reply.grouped:
+        page.parent.xref_set_key(annotation.xref, "RT", "/Group")
+    if reply.state:
+        page.parent.xref_set_key(annotation.xref, "StateModel", "(Review)")
+        page.parent.xref_set_key(annotation.xref, "State", "(Accepted)")
+    for further in reply.replies:
+        _reply(page, annotation, further)
 
 
 def passage_boxes(page: pymupdf.Page, passage: str) -> tuple[tuple[float, float, float, float], ...]:

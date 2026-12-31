@@ -27,6 +27,9 @@ _TEXT_MARKS: dict[str, MarkKind] = {
 }
 # The type of a stroke drawn by hand, and what it says it is when a highlighter tool drew it. Any other is a pen's.
 _INK, _HIGHLIGHTER = "Ink", "InkHighlight"
+# The types of annotation that show only an icon where a note was put: a sticky note, and the caret of a comment
+# on text to insert.
+_ICONS = frozenset({"Text", "Caret"})
 # The flags of an annotation that no one sees on screen: Hidden and NoView.
 _HIDDEN, _NO_VIEW = 2, 32
 # A mark covers a character when it covers at least this share of its letter's height. The next
@@ -39,7 +42,7 @@ _COVERED_SHARE = 0.5
 class PlacedMark:
     """A mark as someone made it, whether over a word or several lines, and what it covers of the page as shown."""
 
-    number: int  # tells the page's marks apart
+    number: int  # tells the page's marks apart: its place among the page's annotations
     kind: MarkKind
     # A text mark's box on each line it runs over, or each straight piece of a highlighter's
     # stroke, as wide as the stroke.
@@ -104,21 +107,26 @@ def _within(line: Upright, shape: Shape) -> tuple[float, float] | None:
 def page_marks(page: pymupdf.Page) -> tuple[PlacedMark, ...]:
     """The marks someone put on the page, placed on the page as it is shown."""
     marks: list[PlacedMark] = []
-    for annotation in _mark_annotations(page):
-        if annotation.flags & (_HIDDEN | _NO_VIEW):
+    for number, annotation in enumerate(annotations(page)):
+        if not _is_mark(annotation) or is_hidden(annotation):
             continue
         kind = _TEXT_MARKS.get(annotation.type[1], "highlight")
         shapes = tuple(_shapes(annotation, page.rotation_matrix))
         if shapes:
-            marks.append(PlacedMark(len(marks), kind, shapes))
+            marks.append(PlacedMark(number, kind, shapes))
     return tuple(marks)
 
 
 @contextmanager
 def marks_hidden(pages: Iterable[pymupdf.Page]) -> Iterator[None]:
-    """The pages without the marks on them, while they are read: a page's text, tables and kind are told
-    from what it draws, and a mark's lines and colour are not the page's own."""
-    objects = [pymupdf.mupdf.pdf_annot_obj(annotation.this) for page in pages for annotation in _mark_annotations(page)]
+    """The pages without the marks on them and the icons of notes, while they are read: a page's text, tables
+    and kind are told from what it draws, and a mark's lines and colour, or an icon, are not the page's own."""
+    objects = [
+        pymupdf.mupdf.pdf_annot_obj(annotation.this)
+        for page in pages
+        for annotation in annotations(page)
+        if _is_mark(annotation) or annotation.type[1] in _ICONS
+    ]
     flags = [pymupdf.mupdf.pdf_dict_get_int(each, pymupdf.mupdf.PDF_ENUM_NAME_F) for each in objects]
     _set_flags(objects, [value | _HIDDEN for value in flags])
     try:
@@ -132,21 +140,34 @@ def _set_flags(objects: Sequence[pymupdf.mupdf.PdfObj], flags: Sequence[int]) ->
         pymupdf.mupdf.pdf_dict_put_int(each, pymupdf.mupdf.PDF_ENUM_NAME_F, value)
 
 
-def _mark_annotations(page: pymupdf.Page) -> Iterator[pymupdf.Annot]:
-    """The page's annotations that are marks, hidden ones too."""
+def annotations(page: pymupdf.Page) -> Iterator[pymupdf.Annot]:
+    """The page's annotations, hidden ones too, but for links and form fields."""
     # Not `Page.annots`, which passes over an annotation that the page holds itself, with no number of its own.
     annotation = page.first_annot
     while annotation:
-        name = annotation.type[1]
-        if name in _TEXT_MARKS or (name == _INK and _intent(annotation) == _HIGHLIGHTER):
-            yield annotation
+        yield annotation
         annotation = annotation.next
+
+
+def value_of(annotation: pymupdf.Annot, key: str) -> pymupdf.mupdf.PdfObj:
+    """What the PDF gives the annotation under the key; its `m_internal` is unset if nothing."""
+    return pymupdf.mupdf.pdf_dict_gets(pymupdf.mupdf.pdf_annot_obj(annotation.this), key)
+
+
+def is_hidden(annotation: pymupdf.Annot) -> bool:
+    """Whether the file hides the annotation from whoever reads it on screen."""
+    return bool(annotation.flags & (_HIDDEN | _NO_VIEW))
+
+
+def _is_mark(annotation: pymupdf.Annot) -> bool:
+    name = annotation.type[1]
+    return name in _TEXT_MARKS or (name == _INK and _intent(annotation) == _HIGHLIGHTER)
 
 
 def _intent(annotation: pymupdf.Annot) -> str:
     """What the annotation says it was made for, "" if nothing. Read from the PDF itself: PyMuPDF
     1.28.2's `Annot.type` leaves it out when it is a name, as the PDF standard has it."""
-    intent: str = pymupdf.mupdf.pdf_to_name(pymupdf.mupdf.pdf_dict_gets(pymupdf.mupdf.pdf_annot_obj(annotation.this), "IT"))
+    intent: str = pymupdf.mupdf.pdf_to_name(value_of(annotation, "IT"))
     return intent
 
 

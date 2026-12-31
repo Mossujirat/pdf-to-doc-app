@@ -19,6 +19,7 @@ from pdf_to_doc.columns import in_reading_order
 from pdf_to_doc.layout import EDGE_BAND, PageRows, PlacedImage, Row, body_text_share, page_content
 from pdf_to_doc.marks import marks_hidden, page_marks
 from pdf_to_doc.model import Document, KeptImage, Page, PageKind, Placeholder
+from pdf_to_doc.notes import page_notes
 from pdf_to_doc.ocr import OcrEngine, PageImage, read_page, render, softened
 from pdf_to_doc.pdf_images import kept_page, pictures_hidden
 from pdf_to_doc.pdf_text import kept_pictures, text_rows
@@ -70,8 +71,12 @@ def read_pdf(
     `progress` hears before each page image is made, and before each OCR page is read."""
     pages = list(pdf.pages())
     marks = [page_marks(page) for page in pages]
+    notes = [page_notes(page, page_marked) for page, page_marked in zip(pages, marks)]
     with marks_hidden(pages):
-        rows = [text_rows(page, page_marked) for page, page_marked in zip(pages, marks)]
+        rows = [
+            replace(text_rows(page, page_marked), notes=page_noted)
+            for page, page_marked, page_noted in zip(pages, marks, notes)
+        ]
         # A scan's text layer is checked too, as the text laid over it is kept.
         untrusted = {index for index, page_rows in enumerate(rows) if not trusted(page_rows)}
         kinds = [_kind(page, rows[index], index in untrusted, keep_images) for index, page in enumerate(pages)]
@@ -84,12 +89,12 @@ def read_pdf(
         }
     for index, kind in enumerate(kinds):
         if kind == "kept":
-            # Marks do not show on a kept page's text so far, and are not said to be missing there.
-            rows[index] = rows[index].without_marks()
+            # Marks and notes do not show with a kept page so far, and are not said to be missing there.
+            rows[index] = rows[index].without_markup()
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
-        # read with OCR or kept.
-        rows[index] = replace(rows[index], rows=(), tables=())
+        # read with OCR or kept. A program copies a passage into a note as this layer has it.
+        rows[index] = replace(rows[index].without_notes_repeating_passages(), rows=(), tables=())
     kept: dict[int, KeptImage] = {}
     kept_pages = [index for index, kind in enumerate(kinds) if kind == "kept"]
     for count, index in enumerate(kept_pages, start=1):
@@ -109,7 +114,7 @@ def read_pdf(
             rows[index] = replace(rows[index], images=kept_pictures(pages[index]))
     text_pages = [index for index, kind in enumerate(kinds) if kind == "text"]
     for index in text_pages:
-        rows[index] = in_reading_order(rows[index])
+        rows[index] = in_reading_order(rows[index]).without_notes_repeating_passages()
     engines: dict[int, str] = {}
     # The engine and the finder live only as long as this call: each holds what it last read.
     engine: OcrEngine | None = None
@@ -124,7 +129,9 @@ def read_pdf(
         # A strikeout runs through the letters it lies on, and a highlight changes their ground.
         with marks_hidden([pages[index]]):
             image = _page_image(pages[index], rows[index], index in crisp)
-        rows[index] = read_page(engine, image, rows[index], None if index in crisp else finder)
+        read = read_page(engine, image, rows[index], None if index in crisp else finder)
+        # Only now is all of a passage known that lies on text typed over a scan and on the scan's own.
+        rows[index] = read.without_notes_repeating_passages()
         engines[index] = engine.name
     return Document(
         pages=tuple(

@@ -119,17 +119,19 @@ def in_reading_order(page: PageRows) -> PageRows:
     rows keep that order. Some draw columns line by line across the page instead; where
     they do, the rows are taken column by column, as on an OCR page (see
     `reading_parts`), measured in the page's median row height. Each column then
-    starts a paragraph or list item, as on an OCR page.
+    starts a paragraph or list item, as on an OCR page. Either way, each row says which
+    part it lies in.
     """
     drawn = tuple(_Drawn(row.text, (row.x0, row.y0, row.x1, row.y1), order) for order, row in enumerate(page.rows))
     if len(drawn) < 2:
         return page
     parts = reading_parts(drawn, median(_height(box) for box in drawn))
     if not _drawn_across(parts):
-        return page
+        part_of = {box.order: number for number, part in enumerate(parts) for box in part}
+        return replace(page, rows=tuple(replace(row, part=part_of[order]) for order, row in enumerate(page.rows)))
     rows: list[Row] = []
-    for part in parts:
-        in_part = [page.rows[box.order] for box in sorted(part, key=lambda box: box.order)]
+    for number, part in enumerate(parts):
+        in_part = [replace(page.rows[box.order], part=number) for box in sorted(part, key=lambda box: box.order)]
         rows += [replace(in_part[0], starts_block=True), *in_part[1:]]
     return replace(page, rows=tuple(rows))
 

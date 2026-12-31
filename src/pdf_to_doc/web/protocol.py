@@ -85,6 +85,7 @@ class _Page(_Event):
     underlines: int = Field(default=0, ge=0)
     strikeouts: int = Field(default=0, ge=0)
     marks_over_no_text: int = Field(default=0, ge=0)
+    notes: int = Field(default=0, ge=0)
 
 
 class SummaryEvent(_Event):

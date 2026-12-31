@@ -30,6 +30,7 @@ from pdf_to_doc.model import (
     ListItem,
     Mark,
     MarkKind,
+    Note,
     Placeholder,
     Span,
     Table,
@@ -56,6 +57,7 @@ _TEXT_WIDTH, _TEXT_HEIGHT = Emu(_A4_WIDTH - 2 * _MARGIN), Emu(_A4_HEIGHT - 2 * _
 
 # How the summary says each kind of marked passage shows.
 _PASSAGES_MARKED_AS: dict[MarkKind, str] = {"highlight": "ไฮไลต์สีเขียว", "underline": "แสดงด้วยเส้นใต้", "strikeout": "แสดงด้วยเส้นขีดฆ่า"}
+_NOTES_MARKED_AS = f"แสดงเป็น {Note('…').label}"
 
 # A run of English: from a letter or digit to a letter or digit, holding ASCII spaces
 # and punctuation, typographic apostrophes and the en dash in between.
@@ -76,7 +78,7 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     a4 = deepcopy(section._sectPr)  # the section properties of every page not kept as an image
     summary_paragraph = word.add_paragraph()
     _add_text(summary_paragraph, "สรุปการแปลง", bold=True)
-    _add_text(summary_paragraph, f" {summary.headline('ไฮไลต์สีเหลือง', _PASSAGES_MARKED_AS)}")
+    _add_text(summary_paragraph, f" {summary.headline('ไฮไลต์สีเหลือง', _PASSAGES_MARKED_AS, _NOTES_MARKED_AS)}")
     writing = a4  # the properties of the section being written
     # The block written last, on this page or the one before, if nothing lies between: Word joins
     # tables that touch into one.
@@ -170,6 +172,10 @@ def _add_block(word: WordDocument, block: Block, unmarked_list_id: int) -> WordP
         return label
     if isinstance(block, Placeholder) and block.image is not None:
         return _add_picture(word, block.image)
+    if isinstance(block, Note):
+        note = word.add_paragraph()
+        _add_text(note, block.label)
+        return note
     if isinstance(block, Heading):
         paragraph = word.add_paragraph(style=f"Heading {block.level}")
     elif isinstance(block, ListItem) and block.bulleted:
@@ -213,7 +219,10 @@ def _add_table(word: WordDocument, table: Table) -> WordTable:
         if cell.rowspan > 1 or cell.colspan > 1:
             last_row = min(row + cell.rowspan, len(table.rows)) - 1
             target = target.merge(word_table.cell(last_row, column + cell.colspan - 1))
-        _add_text(target.paragraphs[0], cell.text, uncertain=uncertain_text(cell), marks=marks_on(cell))
+        paragraph = target.paragraphs[0]
+        _add_text(paragraph, cell.text, uncertain=uncertain_text(cell), marks=marks_on(cell))
+        for number, note in enumerate(cell.notes):
+            _add_text(paragraph, f"\n{note.label}" if number or cell.text else note.label)
     return word_table
 
 

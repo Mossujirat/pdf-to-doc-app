@@ -55,12 +55,24 @@ class ListItem:
 
 
 @dataclass(frozen=True)
+class Note:
+    """What someone wrote about the document in a PDF program without putting it on the page, on one line."""
+
+    text: str
+
+    @property
+    def label(self) -> str:
+        return f"[โน้ต: {self.text}]"
+
+
+@dataclass(frozen=True)
 class TableCell:
     text: str  # a line break where the cell keeps one
     rowspan: int = 1
     colspan: int = 1
     uncertain: tuple[Span, ...] = ()  # uncertain text, in order
     marks: tuple[Mark, ...] = ()
+    notes: tuple[Note, ...] = ()  # each on a line of its own after the text
 
 
 @dataclass(frozen=True)
@@ -130,7 +142,7 @@ class Placeholder:
         return f"[{self.name}]"
 
 
-Block = Paragraph | Heading | ListItem | Table | IncompleteTable | Placeholder
+Block = Paragraph | Heading | ListItem | Table | IncompleteTable | Placeholder | Note
 
 
 def uncertain_text(part: Block | TableCell) -> tuple[Span, ...]:
