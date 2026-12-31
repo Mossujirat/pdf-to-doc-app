@@ -112,6 +112,10 @@ _Avoid_: figure
 Text set outside a table's rules, level with one of its rows, that names the row, such as an item's name beside its amounts on a budget sheet that rules only the numbers. It belongs to the table, as its first column. A paragraph that happens to run beside a table is not one.
 _Avoid_: side text, row header
 
+**Filled cell**:
+A table cell without text whose shading is its content, such as a month in which a task runs on a schedule chart. Outputs mark it, so that it does not read as an empty cell. A cell shaded only to set off a heading, a total or an unused part of the table is not one.
+_Avoid_: shaded cell, coloured cell
+
 **Check box**:
 A small printed square beside a choice on a form or in a table, which a person ticks or crosses to make that choice. Outputs show whether it is ticked, before the text it qualifies; a tick the converter cannot confirm is uncertain text.
 _Avoid_: tick box, checkbox (as one word)
