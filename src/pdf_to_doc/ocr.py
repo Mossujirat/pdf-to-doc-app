@@ -17,7 +17,8 @@ import pymupdf
 
 from pdf_to_doc.check_boxes import EMPTY, TICKED, CheckBox, check_boxes
 from pdf_to_doc.columns import printed_lines, reading_parts
-from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, ruled_tables, through, through_a_rule
+from pdf_to_doc.filled_cells import filled_cells
+from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, across_a_lost_rule, ruled_tables, through, through_a_rule
 from pdf_to_doc.layout import (
     COLUMN_GAP,
     SIGNATURE_LINE,
@@ -478,9 +479,10 @@ def _ocr_page(
     rest, so that none is taken across a rule. A grid none of whose cells holds text is no table.
 
     A table whose text cannot be placed in its cells with certainty is an incomplete table of its
-    printed lines: a grid with a box that runs through one of its rules (see `through_a_rule`), or
-    with text within it that no cell holds, as where a scan lost part of a rule; and rules that make
-    no whole grid, with the rows set out under them (see `_part_ruled`).
+    printed lines: a grid with a box that runs through one of its rules (see `through_a_rule`), with
+    a cell that could be two whose rule the scan lost (see `across_a_lost_rule`), or with text within it
+    that no cell holds, as where a scan lost part of a rule; and rules that make no whole grid, with the
+    rows set out under them (see `_part_ruled`).
 
     The pictures `found` in a scan's image are pictures on the page (see `_scan_picture`). What the
     engine read in one unsurely is junk read in its ink, and is dropped; what it read surely there,
@@ -514,7 +516,8 @@ def _ocr_page(
         texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
         layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
         reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
-        rules = ruled_tables(_pixels(image), unit, [box.box for box in [*texts, *layer_rows]], reach) if texts else Rules()
+        pixels = _pixels(image)
+        rules = ruled_tables(pixels, unit, [box.box for box in [*texts, *layer_rows]], reach) if texts else Rules(pixels[..., 0])
         in_cells, outside = _in_cells([*texts, *layer_rows], rules.grids)
         # A cell's boxes are looked at apart from the rest, so no copy is taken across a rule.
         in_cells = {cell: _without_stray_marks(boxes_in_cell, unit) for cell, boxes_in_cell in in_cells.items()}
@@ -525,7 +528,12 @@ def _ocr_page(
         # Rules round no text, such as the printed dots of a watermark, make no table.
         for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
             stray = [box for box in outside if _centred_in(box, grid.box)]
-            if stray or any(through_a_rule(box.box, cell.box, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
+            held = [(cell, [box.box for box in in_cells.get(cell, [])]) for cell in grid.cells]
+            if (
+                stray
+                or any(through_a_rule(box, cell.box, reach) for cell, boxes_in_cell in held for box in boxes_in_cell)
+                or any(across_a_lost_rule(grid, cell, boxes_in_cell, reach) for cell, boxes_in_cell in held)
+            ):
                 outside = _without(outside, stray)
                 incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
                 incomplete_areas.append(grid.box)
@@ -539,7 +547,7 @@ def _ocr_page(
                 incomplete_areas.append((x0, top, x1, max(bottom, *(box.box[3] for box in taken))))
         size = unit / _BOX_HEIGHT_PER_FONT_SIZE
         grids, in_cells, outside = with_row_labels(whole, in_cells, outside, size, incomplete_areas)
-        pixels = _pixels(image)
+        filled = filled_cells(grids, lambda cell: bool(in_cells.get(cell)), rules.straight)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
             return [_line_with_marker_found(line, pixels, unit / _BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
@@ -570,7 +578,7 @@ def _ocr_page(
         table_lines = [line for table in lines_by_table for line in table if not all(isinstance(box, _LayerRow) for box in line)]
         line_heights = [median(map(_line_height, line)) for line in [*lines, *cell_lines, *table_lines]]
         size = median(line_heights) * scale / _BOX_HEIGHT_PER_FONT_SIZE if line_heights else 0.0
-        tables = tuple(_table(grid, lines_in_cells, scale, size) for grid in grids)
+        tables = tuple(_table(grid, lines_in_cells, filled, scale, size) for grid in grids)
         incomplete_tables = tuple(_incomplete_table(table, scale, size) for table in lines_by_table)
         rows: list[Row] = []
         for number, (part, part_lines) in enumerate(zip(parts, lines_by_part)):
@@ -864,13 +872,15 @@ def _incomplete_table(lines: list[list[TextBox]], scale: float, size: float) -> 
     )
 
 
-def _table(grid: Grid, lines_in_cells: dict[GridCell, list[list[TextBox]]], scale: float, size: float) -> PlacedTable:
+def _table(
+    grid: Grid, lines_in_cells: dict[GridCell, list[list[TextBox]]], filled: set[GridCell], scale: float, size: float
+) -> PlacedTable:
     """The grid as a table on the page, in points, each cell holding its printed lines."""
 
     def raw(cell: GridCell) -> RawCell:
         lines = tuple(_cell_line(line, scale, size) for line in lines_in_cells.get(cell, []))
         x0, y0, x1, y1 = (edge * scale for edge in cell.box)
-        return RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1))
+        return RawCell(lines, cell.rowspan, cell.colspan, (x0, y0, x1, y1), filled=cell in filled)
 
     x0, top, x1, bottom = (edge * scale for edge in grid.box)
     return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=grid.laid_out(raw))

@@ -23,6 +23,8 @@ from generate import (
     PAYMENT_SCHEDULE_REFERENCE,
     PRICE_SCHEDULE,
     PRICE_SCHEDULE_REFERENCE,
+    SCHEDULE_CHART,
+    SCHEDULE_CHART_REFERENCE,
     scanned,
 )
 from markdown_reader import page_texts
@@ -374,10 +376,9 @@ def test_a_dark_boxed_header_over_light_rows_is_the_header_of_their_table() -> N
     ],
     ids=["its header's", "a cell's"],
 )
-def test_a_dark_table_stays_when_the_light_search_misses_rules_of_it(shaded: Grid) -> None:
+def test_dark_and_light_rules_make_one_table_where_neither_makes_it_whole(shaded: Grid) -> None:
     # The rules round the shading are dark enough for ink, but hardly darker than the shading itself.
-    # The light rules part the last six rows in two, so the table would have more cells with them,
-    # but not all its own.
+    # The light rules alone part the last six rows in two.
     rows = (("งวดที่", "จำนวนเงิน"), *((f"{number}", f"{number}0,000") for number in range(1, 9)))
     light = Grid(rows=rows, widths=(150, 150), y=TOP, rule=LIGHT)
     parted, whole = ("", ""), (Cell("", colspan=2),)
@@ -386,9 +387,7 @@ def test_a_dark_table_stays_when_the_light_search_misses_rules_of_it(shaded: Gri
     pages = converted(pdf(Scan([light, shaded, dark], dpi=300)), FakeEngine([light]))
 
     assert pages == [
-        "<table>\n<tr><td>งวดที่</td><td>จำนวนเงิน</td></tr>\n<tr><td>1</td><td>10,000</td></tr>\n<tr><td>2</td><td>20,000</td></tr>\n"
-        + "".join(f'<tr><td colspan="2">{number} {number}0,000</td></tr>\n' for number in range(3, 9))
-        + "</table>"
+        "| งวดที่ | จำนวนเงิน |\n| --- | --- |\n" + "\n".join(f"| {number} | {number}0,000 |" for number in range(1, 9))
     ]
 
 
@@ -430,6 +429,366 @@ def test_light_rules_round_no_text_make_no_table() -> None:
     pages = markdown_pages(lines, lines)
 
     assert pages == ["ผู้รับทุนต้องส่งรายงานทุกหกเดือน\n\nตามเงื่อนไขในสัญญา"]
+
+
+# Rules that the scan broke
+
+ROW = LINE_HEIGHT + CELL_PADDING  # how tall a row of one line is
+INSTALMENTS = Grid(
+    rows=(("งวดที่", "งาน", "จำนวนเงิน"), ("1", "ส่งแผนงาน", "50,000"), ("2", "ส่งรายงานฉบับสมบูรณ์", "75,000")),
+    widths=(70, 200, 120),
+    y=TOP,
+)
+INSTALMENTS_REFERENCE = (
+    "| งวดที่ | งาน | จำนวนเงิน |\n| --- | --- | --- |\n| 1 | ส่งแผนงาน | 50,000 |\n| 2 | ส่งรายงานฉบับสมบูรณ์ | 75,000 |"
+)
+
+
+def gap_down(x: float, top: float, bottom: float) -> tuple[float, float, float, float]:
+    """A gap in the rule down a table at `x`, from `top` to `bottom`, in points from its corner."""
+    return x - 1.5, top, x + 1.5, bottom
+
+
+def gap_across(y: float, left: float, right: float) -> tuple[float, float, float, float]:
+    return left, y - 1.5, right, y + 1.5
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [
+        gap_down(70, 1.4 * ROW, 1.4 * ROW + 4),
+        gap_down(270, 1.5 * ROW, 2.2 * ROW),
+        gap_across(2 * ROW, 120, 122),
+        gap_across(2 * ROW, 90, 250),
+        (60, 2 * ROW - 8, 80, 2 * ROW + 8),
+    ],
+    ids=["down", "down, past a rule across", "across", "across, most of a cell long", "where two rules cross"],
+)
+def test_a_gap_in_a_rule_between_two_cells_leaves_them_apart(gap: tuple[float, float, float, float]) -> None:
+    pages = markdown_pages([replace(INSTALMENTS, gaps=(gap,))], [INSTALMENTS])
+
+    assert pages == [INSTALMENTS_REFERENCE]
+
+
+@pytest.mark.parametrize(
+    "gaps",
+    [
+        [gap_across(0, 100, 160)],
+        [gap_down(0, 0.5 * ROW, 1.2 * ROW), gap_down(390, 2.2 * ROW, 2.9 * ROW)],
+        [(-3, -3, 30, 20)],
+        [gap_across(0, 40, 90), gap_across(3 * ROW, 200, 330), gap_down(0, 0.8 * ROW, 2.1 * ROW)],
+    ],
+    ids=["the top", "both sides", "a corner", "three sides"],
+)
+def test_gaps_in_the_frame_of_a_table_are_closed(gaps: list[tuple[float, float, float, float]]) -> None:
+    pages = markdown_pages([replace(INSTALMENTS, gaps=tuple(gaps))], [INSTALMENTS])
+
+    assert pages == [INSTALMENTS_REFERENCE]
+
+
+def test_a_merged_cell_stays_merged_where_the_rules_of_its_table_are_broken() -> None:
+    # The gap is in the rule between the two years' amounts of the first row under the header.
+    broken = replace(BUDGET, gaps=(gap_down(BUDGET.widths[0] + BUDGET.widths[1], 2.3 * ROW, 2.7 * ROW),))
+
+    pages = markdown_pages([broken], [BUDGET])
+
+    assert pages == [BUDGET_REFERENCE]
+
+
+def test_a_rule_whose_end_the_scan_lost_runs_on_past_a_rule_of_other_columns() -> None:
+    # Two instalments of one task: the rule between them ends at the amounts' column. The rule after the
+    # number is gone from half way down the first of the two to the foot of the second.
+    rows = (
+        INSTALMENTS.rows[0],
+        (Cell("1", rowspan=2), Cell("ส่งแผนงาน", rowspan=2), "50,000"),
+        ("60,000",),
+        INSTALMENTS.rows[2],
+    )
+    grid = Grid(rows=rows, widths=INSTALMENTS.widths, y=TOP)
+
+    pages = markdown_pages([replace(grid, gaps=(gap_down(70, 1.5 * ROW, 2.9 * ROW),))], [grid])
+
+    assert pages == [
+        "<table>\n<tr><td>งวดที่</td><td>งาน</td><td>จำนวนเงิน</td></tr>\n"
+        '<tr><td rowspan="2">1</td><td rowspan="2">ส่งแผนงาน</td><td>50,000</td></tr>\n<tr><td>60,000</td></tr>\n'
+        "<tr><td>2</td><td>ส่งรายงานฉบับสมบูรณ์</td><td>75,000</td></tr>\n</table>"
+    ]
+
+
+def test_a_line_to_sign_on_from_the_edge_of_a_cell_stays_a_mark_in_the_cell() -> None:
+    # The table has a gap of its own, so its rules are joined; the line is not carried on across the cell.
+    grid = Grid(
+        rows=(("ผู้รับทุน", "ผู้ให้ทุน"), (Cell("ลงชื่อ\n\nวันที่"), "ลงชื่อ"), ("พยาน", "พยาน")),
+        widths=(200, 200),
+        y=TOP,
+        gaps=(gap_down(200, 2 * ROW, 2.5 * ROW),),
+    )
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    line = Grid(rows=(("",),), widths=(120,), y=top + 30 + FONT_SIZE, heights=((0, 0.5),))
+
+    pages = markdown_pages([grid, line], [grid])
+
+    assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| ลงชื่อ<br>วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
+
+
+def test_a_stroke_that_hangs_from_a_rule_does_not_make_a_line_to_sign_on_a_rule() -> None:
+    # Taken for a rule down the table, the stroke would part the line in two: pieces of a rule in two columns.
+    rows = (("ผู้รับทุน", "ผู้ให้ทุน"), (Cell("\n\nวันที่"), "ลงชื่อ"), ("พยาน", "พยาน"))
+    grid = Grid(rows=rows, widths=(200, 200), y=TOP, heights=((1, 90),))
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    line = Grid(rows=(("",),), widths=(120,), y=top + 38 + FONT_SIZE, heights=((0, 0.5),))
+    stroke = Grid(rows=(("",),), widths=(0.5,), x=LEFT + 60, y=top + FONT_SIZE, heights=((0, 24),))
+
+    pages = markdown_pages([grid, line, stroke], [grid])
+
+    assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
+
+
+@pytest.mark.parametrize(
+    ("columns", "short"),
+    [((0,), 2), ((0,), 6), ((0, 1), 6)],
+    ids=["by 2 points", "by 6 points", "by 6 points, in two cells side by side"],
+)
+def test_a_line_to_sign_on_that_stops_short_of_both_sides_of_its_cell_stays_a_mark(columns: tuple[int, ...], short: float) -> None:
+    grid = Grid(rows=(("ผู้รับทุน", "ผู้ให้ทุน"), (Cell("ลงชื่อ\n\nวันที่"), "ลงชื่อ"), ("พยาน", "พยาน")), widths=(200, 200), y=TOP)
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    signing = [
+        Grid(rows=(("",),), widths=(200 - 2 * short,), x=LEFT + 200 * column + short, y=top + 30 + FONT_SIZE, heights=((0, 0.5),))
+        for column in columns
+    ]
+
+    pages = markdown_pages([grid, *signing], [grid])
+
+    assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| ลงชื่อ<br>วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
+
+
+@pytest.mark.parametrize("starts", [(0, 200), (80, 280), (0, 280)], ids=["left sides", "right sides", "outer sides"])
+def test_lines_to_sign_on_from_one_side_of_two_cells_side_by_side_stay_marks(starts: tuple[int, int]) -> None:
+    # In line with each other, they are pieces in two columns, but none runs on through the rule between them.
+    grid = Grid(rows=(("ผู้รับทุน", "ผู้ให้ทุน"), (Cell("ลงชื่อ\n\nวันที่"), "ลงชื่อ"), ("พยาน", "พยาน")), widths=(200, 200), y=TOP)
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    signing = [Grid(rows=(("",),), widths=(120,), x=LEFT + x, y=top + 30 + FONT_SIZE, heights=((0, 0.5),)) for x in starts]
+
+    pages = markdown_pages([grid, *signing], [grid])
+
+    assert pages == ["| ผู้รับทุน | ผู้ให้ทุน |\n| --- | --- |\n| ลงชื่อ<br>วันที่ | ลงชื่อ |\n| พยาน | พยาน |"]
+
+
+def test_a_line_to_sign_on_in_a_merged_cell_level_with_a_rule_beside_it_stays_a_mark() -> None:
+    grid = Grid(
+        rows=(("ผู้รับทุน", "จำนวนเงิน"), (Cell("ลงชื่อ\n\nวันที่", rowspan=2), "50,000"), ("75,000",), ("พยาน", "")),
+        widths=(200, 200),
+        y=TOP,
+        heights=((1, 40), (2, 40)),
+    )
+    level = laid_out_grid(grid, TOP).cells[3].rect.y1
+    line = Grid(rows=(("",),), widths=(120,), x=LEFT + 40, y=level + FONT_SIZE, heights=((0, 0.5),))
+
+    pages = markdown_pages([grid, line], [grid])
+
+    assert pages == [
+        "<table>\n<tr><td>ผู้รับทุน</td><td>จำนวนเงิน</td></tr>\n"
+        '<tr><td rowspan="2">ลงชื่อ<br>วันที่</td><td>50,000</td></tr>\n<tr><td>75,000</td></tr>\n'
+        "<tr><td>พยาน</td><td></td></tr>\n</table>"
+    ]
+
+
+def test_a_box_drawn_in_a_cell_does_not_part_the_cell_when_the_rules_of_its_table_are_joined() -> None:
+    # Such as a QR code: its sides meet each other, but no rule of the table.
+    grid = Grid(
+        rows=(("ผู้รับทุน", "หมายเหตุ"), (Cell("ลงชื่อ\n\n\n"), ""), ("พยาน", "ตรวจแล้ว")),
+        widths=(200, 200),
+        y=TOP,
+        gaps=(gap_down(200, 2 * ROW, 2.5 * ROW),),
+    )
+    top = laid_out_grid(grid, TOP).cells[2].rect.y0
+    box = Grid(rows=(("",),), widths=(50,), x=LEFT + 270, y=top + 20 + FONT_SIZE, heights=((0, 30),))
+
+    pages = markdown_pages([grid, box], [grid])
+
+    assert pages == ["| ผู้รับทุน | หมายเหตุ |\n| --- | --- |\n| ลงชื่อ |  |\n| พยาน | ตรวจแล้ว |"]
+
+
+def test_strokes_of_text_in_line_are_no_rules_of_a_table() -> None:
+    # The feet of figures set close, drawn as a line under each, in two columns: pieces of a rule by their place.
+    broken = replace(INSTALMENTS, gaps=(gap_down(70, 1.4 * ROW, 1.4 * ROW + 4),))
+    baseline = TOP + ROW - 1.5
+    feet = [
+        Grid(rows=(("",),), widths=(width,), x=LEFT + x, y=baseline + FONT_SIZE - 0.5, heights=((0, 0.5),))
+        for x, width in ((71, 43), (271, 43))
+    ]
+    # The engine boxes each figure from over its top to under its foot, past the rules at both its sides.
+    figures = [Boxed("8" * 6, LEFT + x, baseline - 18, baseline + 8, 0.99) for x in (68, 268)]
+    read = replace(INSTALMENTS, rows=(INSTALMENTS.rows[0], ("1", "", ""), INSTALMENTS.rows[2]))
+
+    pages = converted(pdf(Scan([replace(broken, rows=read.rows), *feet], dpi=200, noise=6, seed=1)), FakeEngine([read, *figures]))
+
+    assert pages == [INSTALMENTS_REFERENCE.replace("ส่งแผนงาน", "888888").replace("50,000", "888888")]
+
+
+def test_rules_are_not_joined_through_a_text() -> None:
+    # A stray mark runs on from the rule between the first two columns into a cell that spans both.
+    merged = Cell("รวมทุกงวดตามสัญญาฉบับนี้", colspan=2)
+    grid = Grid(rows=(*INSTALMENTS.rows, (merged, "125,000")), widths=INSTALMENTS.widths, y=TOP)
+    mark = Grid(rows=(("",),), widths=(0.5,), x=LEFT + 70, y=TOP + 2 * ROW, heights=((0, 1.4 * ROW),))
+
+    pages = markdown_pages([grid, mark], [grid])
+
+    assert pages == [
+        "<table>\n<tr><td>งวดที่</td><td>งาน</td><td>จำนวนเงิน</td></tr>\n<tr><td>1</td><td>ส่งแผนงาน</td><td>50,000</td></tr>\n"
+        "<tr><td>2</td><td>ส่งรายงานฉบับสมบูรณ์</td><td>75,000</td></tr>\n"
+        '<tr><td colspan="2">รวมทุกงวดตามสัญญาฉบับนี้</td><td>125,000</td></tr>\n</table>'
+    ]
+
+
+def test_a_light_streak_through_a_text_does_not_keep_the_dark_rules_of_a_table_from_being_joined() -> None:
+    # The two gaps leave three cells in one space that is no rectangle, so no whole grid is found.
+    broken = replace(INSTALMENTS, gaps=(gap_down(70, 1.4 * ROW, 1.4 * ROW + 4), gap_across(2 * ROW, 120, 122)))
+    streak = Grid(rows=(("",),), widths=(0.5,), x=LEFT + 295, y=TOP, heights=((0, 3 * ROW),), rule=LIGHT)
+
+    pages = markdown_pages([broken, streak], [INSTALMENTS])
+
+    assert pages == [INSTALMENTS_REFERENCE]
+
+
+def test_lines_to_sign_on_in_a_boxed_row_make_no_rows_of_it() -> None:
+    # Each line stops just short of the sides of its cell, so in line they look like a broken rule across.
+    boxed = Grid(rows=((Cell("ลงชื่อ\n\nผู้ให้ทุน"), Cell("ลงชื่อ\n\nผู้รับทุน")),), widths=(200, 200), y=TOP)
+    middle = laid_out_grid(boxed, TOP).cells[0].rect.y0 + 1.6 * LINE_HEIGHT
+    signing = [Grid(rows=(("",),), widths=(194,), x=LEFT + x, y=middle + FONT_SIZE, heights=((0, 0.5),)) for x in (3, 203)]
+
+    with_lines, without = markdown_pages([boxed, *signing], [boxed]), markdown_pages([boxed], [boxed])
+
+    assert with_lines == without
+
+
+def test_texts_on_both_sides_of_a_line_that_other_rows_have_make_an_incomplete_table() -> None:
+    # The whole rule between two cells is gone: it cannot be told whether they are one merged cell.
+    lost = Grid(rows=(INSTALMENTS.rows[0], INSTALMENTS.rows[1], (Cell("", colspan=2), "")), widths=INSTALMENTS.widths, y=TOP)
+
+    pages = markdown_pages([lost], [INSTALMENTS])
+
+    assert pages == ["[ตารางอาจไม่สมบูรณ์]\n\nงวดที่ งาน จำนวนเงิน\n\n1 ส่งแผนงาน 50,000\n\n2 ส่งรายงานฉบับสมบูรณ์ 75,000"]
+
+
+def test_a_merged_cell_with_a_text_through_the_line_that_other_rows_have_keeps_its_table() -> None:
+    texts = [("รวมทุกงวดตามสัญญาฉบับนี้", 6, 0), ("ลงชื่อ", 6, 1), ("ผู้รับทุน", 200, 1)]
+    grid = Grid(rows=(*INSTALMENTS.rows, (Cell("", colspan=2), "")), widths=INSTALMENTS.widths, y=TOP, heights=((3, 2 * LINE_HEIGHT + 6),))
+    first = laid_out_grid(grid, TOP).cells[9].rect.y0 + LINE_HEIGHT * 0.8
+    lines = [Styled(text, x=LEFT + x, y=first + number * LINE_HEIGHT) for text, x, number in texts]
+
+    [page] = markdown_pages([grid, *lines], [grid, *lines])
+
+    assert "ตารางอาจไม่สมบูรณ์" not in page
+    assert '<td colspan="2">' in page
+
+
+def test_a_black_cell_leaves_its_neighbours_their_rules() -> None:
+    rows = (("งาน", "ปีที่ 1", "ปีที่ 2"), ("ส่งแผนงาน", Cell("", fill=0), "ทำต่อ"), ("ส่งรายงาน", "เริ่ม", "ทำต่อ"))
+    grid = Grid(rows=rows, widths=(150, 100, 100))
+
+    pages = markdown_pages([grid], [grid])
+
+    assert [line.count("|") for line in pages[0].splitlines()] == [4, 4, 4, 4]
+    assert "| ส่งรายงาน | เริ่ม | ทำต่อ |" in pages[0]
+
+
+# Cells whose fill is their content
+
+GREY = Cell("", fill=200)
+BLACK = Cell("", fill=0)
+
+
+def test_the_filled_cells_of_a_scanned_schedule_chart_are_marked() -> None:
+    assert markdown_pages([SCHEDULE_CHART], [SCHEDULE_CHART]) == [SCHEDULE_CHART_REFERENCE]
+
+
+def test_the_filled_cells_of_a_scanned_schedule_chart_are_marked_in_word() -> None:
+    result = convert(pdf(scanned([SCHEDULE_CHART], seed=1)), to="docx", ocr=FakeEngine([SCHEDULE_CHART]))
+
+    [[table]] = read_docx(result.output).pages
+    assert isinstance(table, Table)
+    assert [[cell.text for cell in row] for row in cells(table)[1:]] == [
+        ["ทบทวนวรรณกรรม", "■", "", ""],
+        ["เก็บข้อมูลภาคสนาม", "", "■", "■"],
+        ["ส่งรายงานฉบับสมบูรณ์", "", "", "■"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "marked"),
+    [
+        ((("งาน", "ม.ค.", "ก.พ.", "มี.ค."), ("ส่งแผนงาน", GREY, "", GREY)), [["■", "", "■"]]),
+        ((("งาน", "เสร็จแล้ว"), ("ส่งแผนงาน", GREY), ("ส่งรายงาน", ""), ("นำเสนอ", GREY)), [["■"], [""], ["■"]]),
+        (
+            (("งาน", "ม.ค.", "ก.พ.", "มี.ค."), ("ส่งแผนงาน", BLACK, BLACK, ""), ("ส่งรายงาน", "", "", BLACK)),
+            [["■", "■", ""], ["", "", "■"]],
+        ),
+    ],
+    ids=["beside an empty cell of its row", "beside an empty cell of its column", "black cells side by side"],
+)
+def test_each_filled_cell_of_a_scanned_chart_gets_a_mark(rows: tuple[tuple[Cell | str, ...], ...], marked: list[list[str]]) -> None:
+    grid = Grid(rows=rows, widths=(150, *[80] * (len(rows[0]) - 1)))
+
+    [page] = markdown_pages([grid], [grid])
+
+    assert [[cell.strip() for cell in line.split("|")[2:-1]] for line in page.splitlines()[2:]] == marked
+
+
+DECORATED = [
+    # A shaded total row, with a cell of it left empty, over a row still to be filled in.
+    (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "", "12,000"), (Cell("รวม", fill=200), GREY, Cell("12,000", fill=200))),
+    # A shaded heading row whose first cell is empty.
+    ((GREY, Cell("งวดที่ 1", fill=200), Cell("งวดที่ 2", fill=200)), ("ค่าวัสดุ", "", "12,000")),
+    # A block that is not used: every other cell is written in.
+    (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "12,000", GREY), ("ค่าเดินทาง", "8,000", GREY)),
+    # A band that parts the table, under a cell still to be filled in.
+    (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "", "12,000"), (Cell("", colspan=3, fill=200),), ("ค่าเดินทาง", "8,000", "9,000")),
+    # A form still to be filled in, every other row of it shaded.
+    (("รายการ", "งวดที่ 1", "งวดที่ 2"), ("", "", ""), (GREY, GREY, GREY), ("", "", ""), (GREY, GREY, GREY)),
+    # Paper that scans grey, with one empty cell lighter, as under correction tape, in a form still to be filled in.
+    (
+        tuple(Cell(text, fill=240) for text in ("รายการ", "งวดที่ 1", "งวดที่ 2")),
+        (Cell("", fill=240), Cell("", fill=255), Cell("", fill=240)),
+        (Cell("", fill=240), Cell("", fill=240), Cell("", fill=240)),
+    ),
+]
+DECORATED_IDS = ["a total row", "a heading row", "a block that is not used", "a band across the table", "every other row", "a lighter cell"]
+
+
+@pytest.mark.parametrize("rows", DECORATED, ids=DECORATED_IDS)
+def test_shading_that_only_decorates_a_scanned_table_gets_no_mark(rows: tuple[tuple[Cell | str, ...], ...]) -> None:
+    grid = Grid(rows=rows, widths=(150, 100, 100))
+
+    [page] = markdown_pages([grid], [grid])
+
+    assert page.startswith(("| ", "<table>")) and "■" not in page
+
+
+# Forms still to be filled in, and a pale word printed large across them.
+WATERMARKED = Grid(
+    rows=(("รายการ", "งวดที่ 1", "งวดที่ 2", "งวดที่ 3"), *[(name, "", "", "") for name in ("ค่าวัสดุ", "ค่าเดินทาง", "ค่าจ้าง", "รวม")]),
+    widths=(120, 90, 90, 90),
+    y=TOP,
+)
+WATERMARK = Styled("COPY", size=160, bold=True, x=LEFT, y=TOP + 5 * ROW - 10, colour=(0.85, 0.85, 0.85))
+
+
+def test_a_pale_word_printed_large_across_a_scanned_table_is_no_fill() -> None:
+    [page] = markdown_pages([WATERMARK, WATERMARKED], [WATERMARKED])
+
+    assert page.startswith("| ") and "■" not in page
+
+
+# A table with a photo in one of its cells, and the photo: a dark building with rows of lit windows.
+PICTURED = Grid(rows=(("อาคาร", "ภาพถ่าย"), ("อาคาร 1\n\n\n", ""), ("อาคาร 2", "")), widths=(150, 150), y=TOP)
+PHOTO = Picture("dark photo", 146, laid_out_grid(PICTURED, TOP).cells[3].rect.height - 4, x=LEFT + 152, y=TOP + ROW + 2)
+
+
+def test_a_picture_in_a_cell_of_a_scanned_table_is_no_fill() -> None:
+    [page] = markdown_pages([PICTURED, PHOTO], [PICTURED])
+
+    assert page.startswith("| ") and "■" not in page
 
 
 # Rules that do not make a table

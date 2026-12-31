@@ -100,6 +100,25 @@ def test_a_name_that_wraps_is_one_name(page_kind: str) -> None:
     assert page == f"{ABOVE}\n\n{COSTS_TABLE.replace('ค่าเดินทาง', 'ค่าจ้างเหมาวิเคราะห์ตัวอย่างในห้องปฏิบัติการ')}\n\n{BELOW}"
 
 
+def test_a_task_named_beside_a_chart_that_runs_all_its_months_keeps_its_marks(page_kind: str) -> None:
+    # Its ruled cells are all filled, as in a row shaded only to set it off, but its name is no part of them.
+    filled = Cell("", fill=180)
+    chart = Grid(
+        rows=(
+            (beside("งาน"), "ม.ค.", "ก.พ."),
+            (beside("ส่งแผนงาน"), filled, filled),
+            (beside("ส่งรายงาน"), "", filled),
+            (beside("นำเสนอ"), filled, ""),
+            (beside("จำนวนวัน"), "20", "18"),
+        ),
+        widths=(200, 90, 90),
+    )
+
+    page = markdown(page_kind, [ABOVE, chart, BELOW])
+
+    assert "| ส่งแผนงาน | ■ | ■ |\n| ส่งรายงาน |  | ■ |\n| นำเสนอ | ■ |  |" in page
+
+
 def with_shares(grid: Grid, *shares: str) -> Grid:
     """The sheet with text to the right of its rules, one to a row."""
     return replace(

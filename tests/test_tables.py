@@ -3,8 +3,12 @@
 from typing import Literal
 
 import pytest
+from docx.table import Table
+from docx_reader import cells, read_docx
+from generate import SCHEDULE_CHART, SCHEDULE_CHART_REFERENCE
 from markdown_reader import page_texts
-from pdf_builder import Cell, Grid, Line, Spaced, Styled, Turn, pdf
+from pdf_builder import TOP, Cell, Grid, Line, Spaced, Styled, Turn, highlighted, laid_out_grid, pdf
+from test_ocr_tables import DECORATED, DECORATED_IDS, PHOTO, PICTURED, WATERMARK, WATERMARKED
 
 from pdf_to_doc import convert
 
@@ -266,3 +270,49 @@ def test_a_ruled_header_box_repeated_at_the_top_of_pages_is_page_furniture() -> 
     )
 
     assert pages == ["เนื้อหาหน้าแรก", "เนื้อหาหน้าที่สอง"]
+
+
+# Cells whose fill is their content, by the same rule as on a scan
+
+
+def test_the_filled_cells_of_a_schedule_chart_are_marked() -> None:
+    assert markdown_pages([SCHEDULE_CHART]) == [SCHEDULE_CHART_REFERENCE]
+
+
+def test_the_filled_cells_of_a_schedule_chart_are_marked_in_word() -> None:
+    [[table]] = read_docx(convert(pdf([SCHEDULE_CHART]), to="docx").output).pages
+
+    assert isinstance(table, Table)
+    assert [[cell.text for cell in row] for row in cells(table)[1:]] == [
+        ["ทบทวนวรรณกรรม", "■", "", ""],
+        ["เก็บข้อมูลภาคสนาม", "", "■", "■"],
+        ["ส่งรายงานฉบับสมบูรณ์", "", "", "■"],
+    ]
+
+
+@pytest.mark.parametrize("rows", DECORATED, ids=DECORATED_IDS)
+def test_shading_that_only_decorates_a_table_gets_no_mark(rows: tuple[tuple[Cell | str, ...], ...]) -> None:
+    [page] = markdown_pages([Grid(rows=rows, widths=(150, 100, 100))])
+
+    assert page.startswith(("| ", "<table>")) and "■" not in page
+
+
+def test_a_pale_word_printed_large_across_a_table_is_no_fill() -> None:
+    [page] = markdown_pages([WATERMARK, WATERMARKED])
+
+    assert "| ค่าวัสดุ |" in page and "■" not in page
+
+
+def test_a_picture_in_a_cell_of_a_table_is_no_fill() -> None:
+    [page] = markdown_pages([PICTURED, PHOTO])
+
+    assert page.startswith("| ") and "■" not in page
+
+
+def test_a_readers_highlight_over_an_empty_cell_is_no_fill() -> None:
+    grid = Grid(rows=(("รายการ", "งวดที่ 1", "งวดที่ 2"), ("ค่าวัสดุ", "", "")), widths=(150, 100, 100), y=TOP)
+    cell = laid_out_grid(grid, TOP).cells[4].rect
+
+    [page] = page_texts(convert(highlighted(pdf([grid]), (cell.x0, cell.y0, cell.x1, cell.y1))).output.decode("utf-8"))
+
+    assert page == "| รายการ | งวดที่ 1 | งวดที่ 2 |\n| --- | --- | --- |\n| ค่าวัสดุ |  |  |"

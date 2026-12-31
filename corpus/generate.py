@@ -923,6 +923,48 @@ def light_ruled(page: tuple[list[str | Grid], str], rule: int, shaded: int | Non
 
 # Two of them with rules that scan light.
 LIGHT_RULE_PAGES = [light_ruled(RULED_TABLE_PAGES[0], rule=190), light_ruled(RULED_TABLE_PAGES[1], rule=150, shaded=217)]
+# One of them with rules that the scan broke, in the frame and between cells, as on the 110-page sample
+# contract: gaps in points from the table's corner, whose rows' rules lie at 0, 28, 78, 128 and 178.
+BROKEN_RULE_PAGE = (
+    [
+        replace(
+            line,
+            gaps=(
+                (200, -2, 260, 2),
+                (-2, 100, 2, 135),
+                (410, 170, 424, 182),
+                (58, 40, 62, 55),
+                (288, 90, 292, 118),
+                (120, 76, 200, 80),
+            ),
+        )
+        if isinstance(line, Grid)
+        else line
+        for line in RULED_TABLE_PAGES[0][0]
+    ],
+    RULED_TABLE_PAGES[0][1],
+)
+# A schedule chart, whose filled cells say which task runs in which month, in two greys and black.
+SCHEDULE_CHART = Grid(
+    rows=(
+        ("กิจกรรม", "เดือนที่ 1", "เดือนที่ 2", "เดือนที่ 3"),
+        ("ทบทวนวรรณกรรม", Cell("", fill=200), "", ""),
+        ("เก็บข้อมูลภาคสนาม", "", Cell("", fill=225), Cell("", fill=225)),
+        ("ส่งรายงานฉบับสมบูรณ์", "", "", Cell("", fill=0)),
+    ),
+    widths=(170, 90, 90, 90),
+)
+SCHEDULE_CHART_REFERENCE = (
+    "| กิจกรรม | เดือนที่ 1 | เดือนที่ 2 | เดือนที่ 3 |\n"
+    "| --- | --- | --- | --- |\n"
+    "| ทบทวนวรรณกรรม | ■ |  |  |\n"
+    "| เก็บข้อมูลภาคสนาม |  | ■ | ■ |\n"
+    "| ส่งรายงานฉบับสมบูรณ์ |  |  | ■ |"
+)
+SCHEDULE_CHART_PAGE: tuple[list[str | Grid], str] = (
+    ["แผนการดำเนินงานของโครงการแยกตามเดือน", SCHEDULE_CHART],
+    f"แผนการดำเนินงานของโครงการแยกตามเดือน\n\n{SCHEDULE_CHART_REFERENCE}",
+)
 RULED_TABLE_DOCUMENTS = (
     SyntheticDocument(
         name="ruled-table-scans",
@@ -938,6 +980,20 @@ RULED_TABLE_DOCUMENTS = (
         pages=tuple(
             SyntheticPage(lines=scanned(lines, seed=26 + number), reference=reference)
             for number, (lines, reference) in enumerate(LIGHT_RULE_PAGES)
+        ),
+    ),
+    SyntheticDocument(
+        name="broken-rule-table-scans",
+        font_file=SARABUN,
+        pages=(SyntheticPage(lines=scanned(BROKEN_RULE_PAGE[0], seed=28), reference=BROKEN_RULE_PAGE[1]),),
+    ),
+    # On a text page, and on a scan.
+    SyntheticDocument(
+        name="schedule-chart",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(lines=SCHEDULE_CHART_PAGE[0], reference=SCHEDULE_CHART_PAGE[1]),
+            SyntheticPage(lines=scanned(SCHEDULE_CHART_PAGE[0], seed=29), reference=SCHEDULE_CHART_PAGE[1]),
         ),
     ),
     # The same pages on OCR pages that are not scans: rendered from the PDF, rules and all.

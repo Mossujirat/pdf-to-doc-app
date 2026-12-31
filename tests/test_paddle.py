@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pymupdf
 import pytest
-from generate import CRISP_PAGE, KAR_AS_KAM, LIGHT_RULE_PAGES, RULED_TABLE_PAGES
+from generate import BROKEN_RULE_PAGE, CRISP_PAGE, KAR_AS_KAM, LIGHT_RULE_PAGES, RULED_TABLE_PAGES, SCHEDULE_CHART_PAGE
 from markdown_reader import page_texts
 from pdf_builder import SARABUN, Drawn, Grid, Line, Picture, Scan, pdf, remapped
 
@@ -116,8 +116,8 @@ TIMELINE_REFERENCE = (
 
 @pytest.mark.parametrize(
     ("lines", "reference"),
-    [*RULED_TABLE_PAGES[:2], *LIGHT_RULE_PAGES],
-    ids=["wrapped cells", "merged cells", "light rules", "light rules and a shaded header"],
+    [*RULED_TABLE_PAGES[:2], *LIGHT_RULE_PAGES, BROKEN_RULE_PAGE],
+    ids=["wrapped cells", "merged cells", "light rules", "light rules and a shaded header", "broken rules"],
 )
 def test_a_ruled_table_on_a_scan_comes_out_as_a_table(lines: list[str | Grid], reference: str) -> None:
     result = convert(pdf(Scan(lines, dpi=200, angle=0.4, noise=6, seed=3)))
@@ -126,6 +126,15 @@ def test_a_ruled_table_on_a_scan_comes_out_as_a_table(lines: list[str | Grid], r
     score = score_page(page, reference)
     assert score.cells_right >= ENOUGH_CELLS * score.cells
     assert score.cer < 0.05
+
+
+def test_the_filled_cells_of_a_schedule_chart_on_a_scan_are_marked() -> None:
+    lines, _ = SCHEDULE_CHART_PAGE
+    result = convert(pdf(Scan(lines, dpi=200, angle=0.4, noise=6, seed=3)))
+
+    [page] = page_texts(result.output.decode("utf-8"))
+    rows = [line.split(" | ")[1:] for line in page.splitlines() if line.startswith("| ") and "---" not in line]
+    assert [[cell.strip(" |") for cell in row] for row in rows[1:]] == [["■", "", ""], ["", "■", "■"], ["", "", "■"]]
 
 
 @pytest.mark.parametrize("drawn", [False, True], ids=["text layer that cannot be trusted", "text drawn as shapes"])
@@ -170,14 +179,14 @@ def test_a_scan_under_a_dot_pattern_watermark_is_read_again_blurred() -> None:
     assert boxes == engine.read(blurred, LANGUAGES)
 
 
-def test_no_corpus_scan_is_read_again_for_a_watermark_and_lost_lines_add_only_one_dropped_cell(
+def test_no_corpus_scan_is_read_again_for_a_watermark_and_lost_lines_add_only_two_dropped_cells(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A few corpus pages show regions shaped like lost lines, and are read again blurred. What was
-    # first read must stay as it was, and only one box is added: the header cell "จำนวนเงิน" of the
-    # table on rotated-text-pages, which the detector dropped (see its reference text). That page
-    # converts as a text page, so no output changes. Without lost lines, no page is read again: none
-    # shows the watermark sign.
+    # first read must stay as it was, and only two boxes are added, cells that the detector dropped (see
+    # the pages' reference texts): the header cell "จำนวนเงิน" of the table on rotated-text-pages, which
+    # converts as a text page, so no output changes, and a task of the scanned chart on schedule-chart.
+    # Without lost lines, no page is read again: none shows the watermark sign.
     engine = PaddleOcrEngine(models_folder())
     pages = [
         (render(page), (path.stem, page.number + 1))
@@ -198,7 +207,7 @@ def test_no_corpus_scan_is_read_again_for_a_watermark_and_lost_lines_add_only_on
         for boxes, first, (_, page) in zip(with_lost_lines, as_first_read, pages)
         for box in boxes[len(first) :]
     ]
-    assert added == [("rotated-text-pages", 1, "จำนวนเงิน")]
+    assert added == [("rotated-text-pages", 1, "จำนวนเงิน"), ("schedule-chart", 2, "เก็บข้อมูลภาคสนาม")]
 
 
 # How much the engine blurs a scan under such a pattern before reading it again.
