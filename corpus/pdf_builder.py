@@ -103,6 +103,8 @@ class Grid:
     # Rows this many points tall, by their number; a row of empty cells a few points tall
     # draws a double rule. Other rows are as tall as their text.
     heights: tuple[tuple[int, float], ...] = ()
+    rule: int = 0  # the grey level its rules are drawn in, 0 for black and 255 for white
+    shaded: int | None = None  # the grey level its first row is shaded in
 
 
 @dataclass(frozen=True)
@@ -562,12 +564,22 @@ class LaidOutGrid:
 def _draw_grid(page: pymupdf.Page, y: float, grid: Grid, font_file: Path, invisible: bool) -> float:
     """Draw a ruled table whose first row's text sits on the baseline y; return the next baseline."""
     laid_out = laid_out_grid(grid, y, font_file)
+    if grid.shaded is not None:
+        top = laid_out.cells[0].rect.y0
+        for laid_out_cell in laid_out.cells:
+            if laid_out_cell.rect.y0 == top:
+                page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=None, fill=_grey(grid.shaded))
     for laid_out_cell in laid_out.cells:
         if laid_out_cell.cell.boxed:
-            page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=(0, 0, 0), width=0.5)
+            page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=_grey(grid.rule), width=0.5)
         for text in laid_out_cell.texts:
             _draw(page, text.x, text.baseline, text.text, font_file, FONT_SIZE, invisible, turn=text.turn)
     return laid_out.next_baseline
+
+
+def _grey(level: int) -> tuple[float, float, float]:
+    """The colour of a grey level, 0 for black and 255 for white."""
+    return (level / 255, level / 255, level / 255)
 
 
 def laid_out_grid(grid: Grid, y: float, font_file: Path = SARABUN) -> LaidOutGrid:

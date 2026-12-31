@@ -17,7 +17,7 @@ import pymupdf
 
 from pdf_to_doc.check_boxes import EMPTY, TICKED, CheckBox, check_boxes
 from pdf_to_doc.columns import printed_lines, reading_parts
-from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, ruled_tables
+from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, ruled_tables, through, through_a_rule
 from pdf_to_doc.layout import (
     COLUMN_GAP,
     SIGNATURE_LINE,
@@ -478,7 +478,7 @@ def _ocr_page(
     rest, so that none is taken across a rule. A grid none of whose cells holds text is no table.
 
     A table whose text cannot be placed in its cells with certainty is an incomplete table of its
-    printed lines: a grid with a box that runs through one of its rules (see `_through_a_rule`), or
+    printed lines: a grid with a box that runs through one of its rules (see `through_a_rule`), or
     with text within it that no cell holds, as where a scan lost part of a rule; and rules that make
     no whole grid, with the rows set out under them (see `_part_ruled`).
 
@@ -512,20 +512,20 @@ def _ocr_page(
         texts = [box for box in read if box.text.strip()]
         unit = median(map(_line_height, texts)) if texts else 0.0
         texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
-        rules = ruled_tables(_pixels(image), unit) if texts else Rules()
         layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
+        reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
+        rules = ruled_tables(_pixels(image), unit, [box.box for box in [*texts, *layer_rows]], reach) if texts else Rules()
         in_cells, outside = _in_cells([*texts, *layer_rows], rules.grids)
         # A cell's boxes are looked at apart from the rest, so no copy is taken across a rule.
         in_cells = {cell: _without_stray_marks(boxes_in_cell, unit) for cell, boxes_in_cell in in_cells.items()}
         outside = tuple(_without_stray_marks(outside, unit))
-        reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
         whole: list[Grid] = []
         incomplete: list[list[TextBox]] = []
         incomplete_areas: list[Box] = []
         # Rules round no text, such as the printed dots of a watermark, make no table.
         for grid in (grid for grid in rules.grids if any(in_cells.get(cell) for cell in grid.cells)):
             stray = [box for box in outside if _centred_in(box, grid.box)]
-            if stray or any(_through_a_rule(box, cell, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
+            if stray or any(through_a_rule(box.box, cell.box, reach) for cell in grid.cells for box in in_cells.get(cell, [])):
                 outside = _without(outside, stray)
                 incomplete.append([*(box for cell in grid.cells for box in in_cells.pop(cell, [])), *stray])
                 incomplete_areas.append(grid.box)
@@ -810,25 +810,9 @@ def _in_cells(boxes: list[TextBox], grids: tuple[Grid, ...]) -> tuple[dict[GridC
     return in_cells, tuple(outside)
 
 
-def _through_a_rule(box: TextBox, cell: GridCell, reach: float) -> bool:
-    """Whether the box runs through a rule of its cell, more than `reach` inside both its ends, so
-    that its text would belong to the cell beyond too, or, past the table's frame, to what lies
-    beside the table. Reaching past a rule by a detector's padding, or by marks stacked over a
-    line, it does not."""
-    x0, y0, x1, y1 = cell.box
-    left, top, right, bottom = box.box
-    return any(_through(left, right, edge, reach) for edge in (x0, x1)) or any(
-        _through(top, bottom, edge, reach) for edge in (y0, y1)
-    )
-
-
 def _centred_in(box: TextBox, area: Box) -> bool:
     x0, y0, x1, y1 = area
     return x0 <= _centre_across(box) <= x1 and y0 <= _centre(box) <= y1
-
-
-def _through(start: float, end: float, rule: float, reach: float) -> bool:
-    return start + reach < rule < end - reach
 
 
 def _part_ruled(
@@ -853,7 +837,7 @@ def _part_ruled(
         if (
             min(box.box[1] for box in line) - bottom >= unit
             or (len(set_out) < 2 and rows == part.rows)
-            or any(_through(box.box[0], box.box[2], edge, reach) for box in line for edge in part.columns)
+            or any(through(box.box[0], box.box[2], edge, reach) for box in line for edge in part.columns)
         ):
             break
         taken += line

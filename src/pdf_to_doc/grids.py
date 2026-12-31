@@ -7,7 +7,7 @@ Rules that make no whole grid can still show a table, whose text cannot be place
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -24,6 +24,20 @@ _SHRINK = 2
 # darker. A lighter grey kept the rules of 100-dpi scans too, but took a table's header shaded
 # 30% grey for ink, and lost the table.
 _INK = 160
+# Rules that scan lighter are told by how much darker they are than the paper, or the shading,
+# around them: this many grey levels at least. A lighter grey for ink would take a shaded header for
+# ink. On the sample contracts, 15 and 20 took marks on a few pages for rules, and 25 did not.
+_CONTRAST = 25
+# What is around a pixel is looked for within a square of this many pixels a side of the image
+# searched: wider than any rule is thick. A square holds paper even where two rules cross; looked for
+# only across each rule, it was missed there, and cells ran together on pages of the sample contracts.
+_AROUND = 13
+# Light marks are a table's rules only when two of them, as its top and its bottom, run across it, and
+# one down it, over this share of its width and height at least. On the sample contracts, the second
+# longest rule across ran right across every table the light search found but one, whose rules the
+# scan broke, over 0.73 of it. A watermark printed in dots makes such marks too: they line up in short
+# strokes that close off spaces, the second longest over 0.62 at most.
+_RIGHT_ACROSS = 0.8
 # A piece of rule thicker than this many pixels across its length, or this share of a box height
 # where that is more, is no rule. Set while grilling, when a dark photo made an empty table: here,
 # the dark wall between a photo's lit windows.
@@ -104,7 +118,7 @@ class Rules:
     parts: tuple[PartRules, ...] = ()
 
 
-def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
+def ruled_tables(pixels: np.ndarray, unit: float, texts: Sequence[Box], reach: float) -> Rules:
     """The rules of the tables on a page image of 8-bit RGB samples, in its pixels. `unit`
     is the height of the OCR engine's usual box on it: a rule is at least that long, as text
     holds no stroke so long, and a table's rows are taller.
@@ -115,16 +129,43 @@ def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
     pages, they are read as rows, so that a ruled header or footer stays page furniture. Rules
     drawn inside a cell of others are part of that cell, as on text pages.
 
+    Rules are searched for twice, as those that scan light are no ink: first among the ink, then
+    among what is darker than the paper or shading around it (see `_with_light`). `texts` are the
+    boxes of the page's text, which tell a light mark across a table with dark rules from a rule of it:
+    no rule runs through a text more than `reach` inside both its ends (see `through_a_rule`).
+
     The grids lie in the same frame as the boxes of an engine that straightens them by the
     page's slant, as PaddleOCR does: the image is turned back by the slant of its rules, about
     its centre, before they are found.
     """
     grey = cv2.cvtColor(pixels, cv2.COLOR_RGB2GRAY)
     length = max(round(unit / _SHRINK), 2)
-    slant = _slant(_ink(grey), length)
+    shrunk = _shrunk(grey)
+    slant = _slant(_ink(shrunk), length)
+    if slant is None:
+        slant = _slant(_light_ink(shrunk), length)
     if slant is None:
         return Rules()
-    ink = _ink(_straightened(grey, slant))
+    straight = _shrunk(_straightened(grey, slant))
+    dark = _search(_ink(straight), length, unit)
+    light = _search(_light_ink(straight), length, unit, _RIGHT_ACROSS)
+    tolerance = _SAME_LINE * unit
+
+    def gives_way(other: Grid | PartRules, grid: Grid) -> bool:
+        return _completes(grid, other, tolerance) and not (
+            isinstance(other, Grid) and _marked_across(grid, other, texts, reach, tolerance)
+        )
+
+    found = _with_light(dark, light, gives_way)
+    return Rules(
+        tuple(ruled for ruled in found if isinstance(ruled, Grid)),
+        tuple(ruled for ruled in found if isinstance(ruled, PartRules)),
+    )
+
+
+def _search(ink: np.ndarray, length: int, unit: float, right_across: float = 0.0) -> list[Grid | PartRules]:
+    """The ruled tables among the ink, whose rules are at least `length` long in its pixels. With
+    `right_across`, only those with rules over that share of their width and height (see `_framed`)."""
     thickest = max(_THICKEST_PIXELS, _THICKEST_SHARE * unit) / _SHRINK
     horizontal = _thin(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, length), np.uint8)), cv2.CC_STAT_WIDTH, thickest)
     vertical = _thin(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8)), cv2.CC_STAT_HEIGHT, thickest)
@@ -141,17 +182,87 @@ def ruled_tables(pixels: np.ndarray, unit: float) -> Rules:
         boxes: list[Box] = [
             (_SHRINK * (x + x0), _SHRINK * (y + y0), _SHRINK * (x + x1), _SHRINK * (y + y1)) for x0, y0, x1, y1 in cells
         ]
-        if ruled := _grid(boxes, _SAME_LINE * unit):
+        ruled = _grid(boxes, _SAME_LINE * unit)
+        if ruled and (not right_across or _framed(ruled.box, horizontal, vertical, right_across)):
             found.append(ruled)
-    found = [ruled for ruled in found if not any(other is not ruled and _inside(ruled.box, other.box) for other in found)]
-    return Rules(
-        tuple(ruled for ruled in found if isinstance(ruled, Grid)),
-        tuple(ruled for ruled in found if isinstance(ruled, PartRules)),
-    )
+    return [ruled for ruled in found if not any(other is not ruled and _inside(ruled.box, other.box) for other in found)]
 
 
 def _inside(box: Box, other: Box) -> bool:
     return other[0] <= box[0] and other[1] <= box[1] and box[2] <= other[2] and box[3] <= other[3]
+
+
+def overlap(box: Box, other: Box) -> bool:
+    """Whether the boxes share any space."""
+    return box[0] < other[2] and other[0] < box[2] and box[1] < other[3] and other[1] < box[3]
+
+
+def through(start: float, end: float, rule: float, reach: float) -> bool:
+    """Whether the rule runs through what lies from `start` to `end`, more than `reach` inside both."""
+    return start + reach < rule < end - reach
+
+
+def through_a_rule(text: Box, cell: Box, reach: float) -> bool:
+    """Whether the text's box runs through a rule of its cell, more than `reach` inside both its ends,
+    so that its text would belong to the cell beyond too, or, past the table's frame, to what lies
+    beside the table. Reaching past a rule by a detector's padding, or by marks stacked over a
+    line, it does not."""
+    return any(through(text[side], text[side + 2], cell[edge], reach) for side in (0, 1) for edge in (side, side + 2))
+
+
+def _with_light(
+    dark: list[Grid | PartRules], light: list[Grid | PartRules], gives_way: Callable[[Grid | PartRules, Grid], bool]
+) -> list[Grid | PartRules]:
+    """The tables found among the ink, and those that only the light rules show. The light rules hold
+    most of the dark ones too, but can miss some, as beside dark shading: so where both show a table,
+    the dark one stays, unless the light rules make a whole grid that it gives way to."""
+    kept, added = dark, []
+    for ruled in light:
+        under = [other for other in kept if overlap(ruled.box, other.box)]
+        if all(isinstance(ruled, Grid) and gives_way(other, ruled) for other in under):
+            kept = [other for other in kept if not any(other is one for one in under)]
+            added.append(ruled)
+    return [*kept, *added]
+
+
+def _completes(grid: Grid, other: Grid | PartRules, tolerance: float) -> bool:
+    """Whether the grid holds all that the other rules do: the space of part rules, or every rule of a
+    whole grid, with more cells between them. Then each cell of the other is made up of the grid's own."""
+    if isinstance(other, PartRules):
+        x0, y0, x1, y1 = grid.box
+        return _inside(other.box, (x0 - tolerance, y0 - tolerance, x1 + tolerance, y1 + tolerance))
+    columns = sorted({edge for cell in grid.cells for edge in (cell.box[0], cell.box[2])})
+    rows = sorted({edge for cell in grid.cells for edge in (cell.box[1], cell.box[3])})
+    for cell in other.cells:
+        x0, y0, x1, y1 = cell.box
+        left, right = _nearest(columns, x0), _nearest(columns, x1)
+        top, bottom = _nearest(rows, y0), _nearest(rows, y1)
+        apart = (columns[left] - x0, columns[right] - x1, rows[top] - y0, rows[bottom] - y1)
+        if any(abs(gap) > tolerance for gap in apart):
+            return False
+        places = {(row, column) for row in range(top, bottom) for column in range(left, right)}
+        within = [part.places for part in grid.cells if part.places & places]
+        if set().union(*within) != places:
+            return False
+    return len(grid.cells) > len(other.cells)
+
+
+def _marked_across(grid: Grid, other: Grid, texts: Sequence[Box], reach: float, tolerance: float) -> bool:
+    """Whether a rule that the grid has and the other has not is no rule but a mark across the table, as
+    dust on a scanner's glass leaves one down the page: it runs through a text, or sets apart a column
+    that holds none. (Where the text runs through a rule of the other too, the table is incomplete with
+    either.) A row without text is no such sign, as forms leave rows blank to fill in."""
+    if any(through_a_rule(text, cell.box, reach) for text in texts for cell in grid.cells if _centred_in(text, cell.box)):
+        return True
+    edges = {edge for cell in other.cells for edge in (cell.box[0], cell.box[2])}
+    columns = {(cell.box[0], cell.box[2]) for cell in grid.cells if cell.colspan == 1}
+    held = {(cell.box[0], cell.box[2]) for text in texts for cell in grid.cells if cell.colspan == 1 and _centred_in(text, cell.box)}
+    return any(min(abs(edge - known) for known in edges) > tolerance for column in columns - held for edge in column)
+
+
+def _centred_in(text: Box, box: Box) -> bool:
+    x, y = (text[0] + text[2]) / 2, (text[1] + text[3]) / 2
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
 
 
 def _slant(ink: np.ndarray, length: int) -> float | None:
@@ -193,10 +304,36 @@ def _thin(pieces: np.ndarray, along: int, thickest: float) -> np.ndarray:
     return np.asarray(thin[labels], dtype=np.uint8)
 
 
-def _ink(grey: np.ndarray) -> np.ndarray:
-    """Which pixels of the image, at half its resolution, are ink: 1 for ink, 0 for paper."""
-    darkest = cv2.erode(grey, np.ones((_SHRINK, _SHRINK), np.uint8))[::_SHRINK, ::_SHRINK]
-    return cv2.threshold(darkest, _INK - 1, 1, cv2.THRESH_BINARY_INV)[1]
+def _framed(box: Box, horizontal: np.ndarray, vertical: np.ndarray, share: float) -> bool:
+    """Whether two rules run across the table, and one down it, over this share of its width and height
+    at least; its sides may be open. Only what lies within its box counts, not a line that runs out of it."""
+    x0, y0, x1, y1 = (round(edge / _SHRINK) for edge in box)
+    # The box runs along the inner edges of its outer rules: a rule's depth more takes them in.
+    deep = _THICKEST_PIXELS // _SHRINK
+    within = np.s_[max(y0 - deep, 0) : y1 + deep, max(x0 - deep, 0) : x1 + deep]
+
+    def reaching(pieces: np.ndarray, along: int, size: int) -> int:
+        _, _, stats, _ = cv2.connectedComponentsWithStats(pieces[within], connectivity=8)
+        return int(np.count_nonzero(stats[1:, along] >= share * size))
+
+    return reaching(horizontal, cv2.CC_STAT_WIDTH, x1 - x0) >= 2 and reaching(vertical, cv2.CC_STAT_HEIGHT, y1 - y0) >= 1
+
+
+def _shrunk(grey: np.ndarray) -> np.ndarray:
+    """The image at half its resolution, each pixel the darkest of the four it stands for."""
+    return np.asarray(cv2.erode(grey, np.ones((_SHRINK, _SHRINK), np.uint8))[::_SHRINK, ::_SHRINK])
+
+
+def _ink(shrunk: np.ndarray) -> np.ndarray:
+    """Which pixels of the shrunk image are ink: 1 for ink, 0 for paper."""
+    return cv2.threshold(shrunk, _INK - 1, 1, cv2.THRESH_BINARY_INV)[1]
+
+
+def _light_ink(shrunk: np.ndarray) -> np.ndarray:
+    """Which pixels of the shrunk image are darker than what is around them: 1 for those of thin
+    marks, light ones too, 0 for paper and for shading."""
+    around = cv2.morphologyEx(shrunk, cv2.MORPH_CLOSE, np.ones((_AROUND, _AROUND), np.uint8))
+    return cv2.threshold(cv2.subtract(around, shrunk), _CONTRAST - 1, 1, cv2.THRESH_BINARY)[1]
 
 
 def _cells(rules: np.ndarray) -> list[tuple[int, int, int, int]]:

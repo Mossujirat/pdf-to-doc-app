@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pymupdf
 import pytest
-from generate import CRISP_PAGE, KAR_AS_KAM, RULED_TABLE_PAGES
+from generate import CRISP_PAGE, KAR_AS_KAM, LIGHT_RULE_PAGES, RULED_TABLE_PAGES
 from markdown_reader import page_texts
 from pdf_builder import SARABUN, Drawn, Grid, Line, Picture, Scan, pdf, remapped
 
@@ -114,7 +114,11 @@ TIMELINE_REFERENCE = (
 )
 
 
-@pytest.mark.parametrize(("lines", "reference"), [RULED_TABLE_PAGES[0], RULED_TABLE_PAGES[1]], ids=["wrapped cells", "merged cells"])
+@pytest.mark.parametrize(
+    ("lines", "reference"),
+    [*RULED_TABLE_PAGES[:2], *LIGHT_RULE_PAGES],
+    ids=["wrapped cells", "merged cells", "light rules", "light rules and a shaded header"],
+)
 def test_a_ruled_table_on_a_scan_comes_out_as_a_table(lines: list[str | Grid], reference: str) -> None:
     result = convert(pdf(Scan(lines, dpi=200, angle=0.4, noise=6, seed=3)))
 
