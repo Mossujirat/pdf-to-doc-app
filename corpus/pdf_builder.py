@@ -91,6 +91,7 @@ class Cell:
     # Set sideways, as a header is to keep its column narrow: each line starts at the cell's foot and
     # the next lies to its right (90), or at its top and the next lies to its left (270).
     turn: Turn = 0
+    fill: int | None = None  # the grey level it is filled in, right up to its rules, if it is
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,8 @@ class Grid:
     heights: tuple[tuple[int, float], ...] = ()
     rule: int = 0  # the grey level its rules are drawn in, 0 for black and 255 for white
     shaded: int | None = None  # the grey level its first row is shaded in
+    # Where a scan lost its rules: white boxes (x0, y0, x1, y1) over them, in points from its top left corner.
+    gaps: tuple[tuple[float, float, float, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -570,10 +573,24 @@ def _draw_grid(page: pymupdf.Page, y: float, grid: Grid, font_file: Path, invisi
             if laid_out_cell.rect.y0 == top:
                 page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=None, fill=_grey(grid.shaded))
     for laid_out_cell in laid_out.cells:
-        if laid_out_cell.cell.boxed:
-            page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=_grey(grid.rule), width=0.5)
+        if laid_out_cell.cell.fill is not None:
+            page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=None, fill=_grey(laid_out_cell.cell.fill))
+    def write(laid_out_cell: LaidOutCell) -> None:
         for text in laid_out_cell.texts:
             _draw(page, text.x, text.baseline, text.text, font_file, FONT_SIZE, invisible, turn=text.turn)
+
+    for laid_out_cell in laid_out.cells:
+        if laid_out_cell.cell.boxed:
+            page.draw_rect(laid_out_cell.rect * page.derotation_matrix, color=_grey(grid.rule), width=0.5)
+        if not grid.gaps:
+            write(laid_out_cell)
+    if grid.gaps:
+        # Its text goes over the gaps, so that they take none of it.
+        corner = laid_out.cells[0].rect.tl
+        for gap in grid.gaps:
+            page.draw_rect((pymupdf.Rect(gap) + (*corner, *corner)) * page.derotation_matrix, color=None, fill=(1, 1, 1))
+        for laid_out_cell in laid_out.cells:
+            write(laid_out_cell)
     return laid_out.next_baseline
 
 

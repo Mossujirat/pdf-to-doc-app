@@ -8,6 +8,8 @@ from typing import ClassVar, Literal, assert_never
 PageKind = Literal["text", "ocr", "kept"]
 # Markdown and Word both have six heading levels.
 DEEPEST_HEADING = 6
+# How outputs show a filled cell of a table, whatever its shade.
+FILLED_CELL = "■"
 # Word takes no page larger than this either way, in points (22 inches), so it shows no image larger.
 LARGEST_PAGE = 22 * 72
 # Where a stretch of a block's text starts and ends, as positions in its text.

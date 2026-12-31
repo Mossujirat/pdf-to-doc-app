@@ -3,7 +3,8 @@ image; on text pages PyMuPDF finds them (see `pdf_text`).
 
 Long horizontal and vertical rules are found in the image, and the cells are the
 spaces they close off, with row and column spans where a rule is left out to merge cells.
-Rules that make no whole grid can still show a table, whose text cannot be placed in cells.
+The rules of a table that a scan broke are joined (see `broken_rules`). Rules that still make no
+whole grid can show a table all the same, whose text cannot be placed in cells.
 """
 
 import math
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from pdf_to_doc.broken_rules import SHORTEST_PIECE, Piece, RulePieces, joined_cells
 from pdf_to_doc.layout import EDGE_BAND, RawCell
 
 Box = tuple[float, float, float, float]
@@ -43,6 +45,9 @@ _RIGHT_ACROSS = 0.8
 # the dark wall between a photo's lit windows.
 _THICKEST_PIXELS = 8
 _THICKEST_SHARE = 0.15
+# Ink thicker than that both ways is a block, such as a cell filled in black, when it is this share of a
+# box height or more each way: no row or column is narrower.
+_SMALLEST_BLOCK = 0.5
 # Cell edges closer than this share of a box height lie on one grid line: the edges of two cells
 # lie either side of the rule between them, a few pixels apart, and no row is so short.
 _SAME_LINE = 0.5
@@ -112,8 +117,10 @@ class PartRules:
 
 @dataclass(frozen=True)
 class Rules:
-    """The ruled tables on a page: whole grids, and rules that make no whole grid."""
+    """The ruled tables on a page: whole grids, and rules that make no whole grid. `straight` is the
+    page's image in grey, turned as the grids are."""
 
+    straight: np.ndarray
     grids: tuple[Grid, ...] = ()
     parts: tuple[PartRules, ...] = ()
 
@@ -145,10 +152,12 @@ def ruled_tables(pixels: np.ndarray, unit: float, texts: Sequence[Box], reach: f
     if slant is None:
         slant = _slant(_light_ink(shrunk), length)
     if slant is None:
-        return Rules()
-    straight = _shrunk(_straightened(grey, slant))
-    dark = _search(_ink(straight), length, unit)
-    light = _search(_light_ink(straight), length, unit, _RIGHT_ACROSS)
+        return Rules(grey)
+    straight = _straightened(grey, slant)
+    shrunk = _shrunk(straight)
+    ink, light_ink = _ink(shrunk), _light_ink(shrunk)
+    dark = _search(ink, length, unit)
+    light = _search(light_ink, length, unit, _RIGHT_ACROSS)
     tolerance = _SAME_LINE * unit
 
     def gives_way(other: Grid | PartRules, grid: Grid) -> bool:
@@ -157,7 +166,10 @@ def ruled_tables(pixels: np.ndarray, unit: float, texts: Sequence[Box], reach: f
         )
 
     found = _with_light(dark, light, gives_way)
+    if found:
+        found = _with_joined(found, _to_join(ink, light_ink, unit), texts, unit, reach, gives_way)
     return Rules(
+        straight,
         tuple(ruled for ruled in found if isinstance(ruled, Grid)),
         tuple(ruled for ruled in found if isinstance(ruled, PartRules)),
     )
@@ -166,9 +178,7 @@ def ruled_tables(pixels: np.ndarray, unit: float, texts: Sequence[Box], reach: f
 def _search(ink: np.ndarray, length: int, unit: float, right_across: float = 0.0) -> list[Grid | PartRules]:
     """The ruled tables among the ink, whose rules are at least `length` long in its pixels. With
     `right_across`, only those with rules over that share of their width and height (see `_framed`)."""
-    thickest = max(_THICKEST_PIXELS, _THICKEST_SHARE * unit) / _SHRINK
-    horizontal = _thin(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, length), np.uint8)), cv2.CC_STAT_WIDTH, thickest)
-    vertical = _thin(cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8)), cv2.CC_STAT_HEIGHT, thickest)
+    horizontal, vertical = _thin_rules(ink, length, unit)
     # Rules that meet leave no gap at the joint for a cell to leak through.
     rules = cv2.dilate(cv2.bitwise_or(horizontal, vertical), np.ones((3, 3), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(rules, connectivity=8)
@@ -186,6 +196,96 @@ def _search(ink: np.ndarray, length: int, unit: float, right_across: float = 0.0
         if ruled and (not right_across or _framed(ruled.box, horizontal, vertical, right_across)):
             found.append(ruled)
     return [ruled for ruled in found if not any(other is not ruled and _inside(ruled.box, other.box) for other in found)]
+
+
+def _thin_rules(ink: np.ndarray, length: int, unit: float, cut: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """The rules among the ink at least `length` long in its pixels and no thicker than a rule is, across
+    and down, without the pixels in `cut`."""
+    thickest = _thickest(unit)
+    across = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, length), np.uint8))
+    down = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8))
+    if cut is not None:
+        across, down = cv2.subtract(across, cut), cv2.subtract(down, cut)
+    return _thin(across, cv2.CC_STAT_WIDTH, thickest), _thin(down, cv2.CC_STAT_HEIGHT, thickest)
+
+
+def _thickest(unit: float) -> float:
+    """How thick a rule is at most, in pixels of the shrunk image."""
+    return max(_THICKEST_PIXELS, _THICKEST_SHARE * unit) / _SHRINK
+
+
+def _to_join(ink: np.ndarray, light_ink: np.ndarray, unit: float) -> list[RulePieces]:
+    """The page's pieces of rule, on the shrunk image, as `_search` finds them but shorter ones too: dark
+    and light ones together, then the dark ones alone, as a light mark can lie across a table (see
+    `_marked_across`). The rules that touch a block of ink are no part of it, and its own sides are rules too."""
+    length = max(round(SHORTEST_PIECE * unit / _SHRINK), 2)
+    joint = np.ones((3, 3), np.uint8)
+    dark_blocks, light_blocks = _blocks(ink, unit), _blocks(light_ink, unit)
+    blocks = cv2.bitwise_or(dark_blocks, light_blocks)
+    sides = cv2.subtract(blocks, cv2.erode(blocks, joint))
+    sides_across = cv2.morphologyEx(sides, cv2.MORPH_OPEN, np.ones((1, length), np.uint8))
+    sides_down = cv2.morphologyEx(sides, cv2.MORPH_OPEN, np.ones((length, 1), np.uint8))
+
+    def with_sides(across: np.ndarray, down: np.ndarray) -> RulePieces:
+        return RulePieces(_pieces(cv2.bitwise_or(across, sides_across)), _pieces(cv2.bitwise_or(down, sides_down).T), blocks)
+
+    dark = _thin_rules(ink, length, unit, cv2.dilate(dark_blocks, joint))
+    light = _thin_rules(light_ink, length, unit, cv2.dilate(light_blocks, joint))
+    return [with_sides(cv2.bitwise_or(dark[0], light[0]), cv2.bitwise_or(dark[1], light[1])), with_sides(*dark)]
+
+
+def _blocks(ink: np.ndarray, unit: float) -> np.ndarray:
+    """Which pixels lie in a block of ink thicker than a rule, as large as a cell could be: 1 for those."""
+    side = int(_thickest(unit)) + 1
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((side, side), np.uint8)), connectivity=4
+    )
+    large = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].min(axis=1) >= _SMALLEST_BLOCK * unit / _SHRINK
+    large[0] = False  # the paper around the blocks
+    return np.asarray(large[labels], dtype=np.uint8)
+
+
+def _pieces(rules: np.ndarray) -> tuple[Piece, ...]:
+    """The pieces of rule that run across the image, one for each that touches no other."""
+    count, _, stats, centres = cv2.connectedComponentsWithStats(np.ascontiguousarray(rules), connectivity=8)
+    starts, widths = stats[:, cv2.CC_STAT_LEFT], stats[:, cv2.CC_STAT_WIDTH]
+    return tuple(
+        Piece(float(centres[label][1]), float(starts[label]), float(starts[label] + widths[label])) for label in range(1, count)
+    )
+
+
+def _with_joined(
+    found: list[Grid | PartRules],
+    to_join: list[RulePieces],
+    texts: Sequence[Box],
+    unit: float,
+    reach: float,
+    gives_way: Callable[[Grid | PartRules, Grid], bool],
+) -> list[Grid | PartRules]:
+    """The tables found, each one that its broken rules, once joined (see `broken_rules`), make a whole
+    grid of giving way to that grid, unless a joined rule runs through a text. A boxed row by itself may
+    be no table, and joined rules make none."""
+    shrunk_texts = [_shrunk_box(text) for text in texts]
+    for ruled in found[:]:
+        if isinstance(ruled, PartRules) and ruled.rows == 1:
+            continue
+        for pieces in to_join:
+            if not any(ruled is other for other in found):
+                break
+            cells = joined_cells(pieces, shrunk_texts, _shrunk_box(ruled.box), unit / _SHRINK)
+            boxes = [(_SHRINK * x0, _SHRINK * y0, _SHRINK * x1, _SHRINK * y1) for x0, y0, x1, y1 in cells or []]
+            joined = _grid(boxes, _SAME_LINE * unit)
+            if not isinstance(joined, Grid) or _through_a_text(joined, texts, reach):
+                continue
+            under = [other for other in found if overlap(joined.box, other.box)]
+            if under and all(gives_way(other, joined) for other in under):
+                found = [*(other for other in found if not any(other is one for one in under)), joined]
+    return found
+
+
+def _shrunk_box(box: Box) -> Box:
+    x0, y0, x1, y1 = box
+    return x0 / _SHRINK, y0 / _SHRINK, x1 / _SHRINK, y1 / _SHRINK
 
 
 def _inside(box: Box, other: Box) -> bool:
@@ -208,6 +308,21 @@ def through_a_rule(text: Box, cell: Box, reach: float) -> bool:
     beside the table. Reaching past a rule by a detector's padding, or by marks stacked over a
     line, it does not."""
     return any(through(text[side], text[side + 2], cell[edge], reach) for side in (0, 1) for edge in (side, side + 2))
+
+
+def across_a_lost_rule(grid: Grid, cell: GridCell, texts: Sequence[Box], reach: float) -> bool:
+    """Whether the cell's texts lie on both sides of a line that other rows have, and none runs through it
+    (see `through`). It cannot be told then whether the cell is a merged one, or two whose rule the scan
+    lost."""
+    lines = {other.column: other.box[0] for other in grid.cells}
+    for column in range(cell.column + 1, cell.column + cell.colspan):
+        line = lines.get(column)
+        if line is None or any(through(text[0], text[2], line, reach) for text in texts):
+            continue
+        before = {text[0] + text[2] < 2 * line for text in texts}
+        if len(before) == 2:
+            return True
+    return False
 
 
 def _with_light(
@@ -252,12 +367,16 @@ def _marked_across(grid: Grid, other: Grid, texts: Sequence[Box], reach: float, 
     dust on a scanner's glass leaves one down the page: it runs through a text, or sets apart a column
     that holds none. (Where the text runs through a rule of the other too, the table is incomplete with
     either.) A row without text is no such sign, as forms leave rows blank to fill in."""
-    if any(through_a_rule(text, cell.box, reach) for text in texts for cell in grid.cells if _centred_in(text, cell.box)):
+    if _through_a_text(grid, texts, reach):
         return True
     edges = {edge for cell in other.cells for edge in (cell.box[0], cell.box[2])}
     columns = {(cell.box[0], cell.box[2]) for cell in grid.cells if cell.colspan == 1}
     held = {(cell.box[0], cell.box[2]) for text in texts for cell in grid.cells if cell.colspan == 1 and _centred_in(text, cell.box)}
     return any(min(abs(edge - known) for known in edges) > tolerance for column in columns - held for edge in column)
+
+
+def _through_a_text(grid: Grid, texts: Sequence[Box], reach: float) -> bool:
+    return any(through_a_rule(text, cell.box, reach) for text in texts for cell in grid.cells if _centred_in(text, cell.box))
 
 
 def _centred_in(text: Box, box: Box) -> bool:

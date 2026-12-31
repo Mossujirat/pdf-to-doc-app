@@ -4,8 +4,10 @@ from dataclasses import dataclass, replace
 from statistics import median
 from typing import Any
 
+import numpy as np
 import pymupdf
 
+from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, Box, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row, set_among, turned_to_read
 from pdf_to_doc.pdf_images import placed_images
@@ -30,6 +32,9 @@ _BASELINE_TOLERANCE = 0.3
 
 # A printed line runs up or down the page when this much of its direction does: give or take 8 degrees.
 _QUARTER_TURN = 0.99
+
+# What fills a table's cells is looked at on a render of the page of 144 dpi.
+_FILL_ZOOM = 2.0
 
 # PyMuPDF's table finder otherwise prints a suggestion to install another package.
 pymupdf.no_recommend_layout()
@@ -118,7 +123,8 @@ def text_rows(page: pymupdf.Page) -> PageRows:
         across = [word for word in outside if word.chars[0].line in upright]
         labelled, in_cells, outside = with_row_labels(grids, in_cells, across, size)
         grids, outside = list(labelled), (*outside, *down)
-    tables = tuple(_placed_table(grid, in_cells) for grid in grids)
+    filled = _filled_cells(page, grids, in_cells)
+    tables = tuple(_placed_table(grid, in_cells, filled) for grid in grids)
     left_by_line: dict[int, list[_Char]] = {}
     for word in outside:
         for char in word.chars:
@@ -251,10 +257,28 @@ def _in_cells(grid: Grid, words: tuple[_Word, ...]) -> tuple[dict[GridCell, list
     return held, tuple(outside)
 
 
-def _placed_table(grid: Grid, in_cells: dict[GridCell, list[_Word]]) -> PlacedTable:
+def _filled_cells(page: pymupdf.Page, grids: list[Grid], in_cells: dict[GridCell, list[_Word]]) -> set[GridCell]:
+    """The filled cells of the page's tables, told from what the page draws in them, without a reader's
+    own marks over it, such as a highlight. The page is drawn only when some cell holds no text."""
+
+    def holds_text(cell: GridCell) -> bool:
+        return any(word.text.strip() for word in in_cells.get(cell, []))
+
+    if all(holds_text(cell) for grid in grids for cell in grid.cells if cell.ruled):
+        return set()
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(_FILL_ZOOM, _FILL_ZOOM), colorspace=pymupdf.csGRAY, alpha=False, annots=False)
+    grey = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
+    return filled_cells(grids, holds_text, grey, _FILL_ZOOM)
+
+
+def _placed_table(grid: Grid, in_cells: dict[GridCell, list[_Word]], filled: set[GridCell]) -> PlacedTable:
     """The grid as a table on the page, each cell holding its printed lines."""
     x0, top, x1, bottom = grid.box
-    rows = grid.laid_out(lambda cell: RawCell(_cell_lines(in_cells.get(cell, [])), cell.rowspan, cell.colspan, cell.box))
+
+    def raw(cell: GridCell) -> RawCell:
+        return RawCell(_cell_lines(in_cells.get(cell, [])), cell.rowspan, cell.colspan, cell.box, filled=cell in filled)
+
+    rows = grid.laid_out(raw)
     return PlacedTable(x0=x0, top=top, x1=x1, bottom=bottom, rows=rows)
 
 

@@ -14,6 +14,7 @@ from statistics import median
 from pdf_to_doc.look_alikes import find_misread_abbreviations
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
+    FILLED_CELL,
     Block,
     Heading,
     IncompleteTable,
@@ -263,6 +264,7 @@ class RawCell:
     rowspan: int = 1
     colspan: int = 1
     box: Box | None = None  # its ruled edges (x0, y0, x1, y1)
+    filled: bool = False  # it holds no text, and its shading is its content (see `filled_cells`)
 
 
 @dataclass(frozen=True)
@@ -473,6 +475,8 @@ def _incomplete_table(placed: PlacedIncompleteTable, misread_abbreviations: Set[
 
 
 def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> TableCell:
+    if cell.filled:
+        return TableCell(FILLED_CELL, cell.rowspan, cell.colspan)
     text = _cell_text(cell)
     uncertain = uncertain_spans(text, [piece for line in cell.lines for piece in line.pieces], misread_abbreviations)
     return TableCell(text, cell.rowspan, cell.colspan, uncertain)
