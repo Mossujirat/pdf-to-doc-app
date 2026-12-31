@@ -24,8 +24,8 @@ from pdf_builder import (
     Stroke,
     TextMark,
     Turn,
+    drawn_over,
     marked,
-    passage_boxes,
     pdf,
     remapped,
 )
@@ -229,12 +229,6 @@ def test_no_corpus_scan_is_read_again_for_a_watermark_and_lost_lines_add_only_tw
 
 
 # Marked passages (ticket 04 of highlights-and-notes)
-
-
-def drawn_over(lines: list[Line], passage: str) -> tuple[tuple[float, float, float, float], ...]:
-    """Where a reader who highlights the passage draws over it, on a scan of the lines: where it was printed."""
-    with pymupdf.open(stream=pdf(lines), filetype="pdf") as printed:
-        return passage_boxes(printed[0], passage)
 
 
 @pytest.mark.parametrize("passage", ["ดำเนินงาน", "ผู้ให้ทุน", "โครงการวิจัย", "Final report 2569", "มีอำนาจ", "รับรอง", "ภายใน"])

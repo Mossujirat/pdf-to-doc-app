@@ -50,9 +50,14 @@ def test_the_choice_of_kept_images_sits_in_the_upload_form_above_the_drop_area_w
     assert all(form.index(option) < drop_area for option in options)
 
 
+def inside_row_html(page: str, heading: str) -> str:
+    """The row under "ข้างในทำอะไรกับไฟล์ของคุณ" with that heading, as the page holds it."""
+    return page.split(f"<h3>{heading}</h3>")[1].split('class="inside-row"')[0]
+
+
 def inside_row(page: str, heading: str) -> str:
     """The text of the row under "ข้างในทำอะไรกับไฟล์ของคุณ" with that heading, as a visitor reads it."""
-    return shown_text(page.split(f"<h3>{heading}</h3>")[1].split('class="inside-row"')[0])
+    return shown_text(inside_row_html(page, heading))
 
 
 def test_the_home_page_explains_what_keeping_scans_as_images_does() -> None:
@@ -86,6 +91,36 @@ def test_the_home_page_says_what_becomes_of_tables_on_ocr_pages_and_that_their_h
         "ในหน้าเหล่านี้ ตารางที่เส้นไม่ครบจะออกเป็นข้อความทีละบรรทัด ตามหลังป้าย [ตารางอาจไม่สมบูรณ์]"
         " ส่วนตารางที่ไม่มีเส้นเลยออกเป็นแถวละบรรทัด"
     ) in structure
+
+
+def test_the_home_page_describes_marks_and_notes_in_both_outputs() -> None:
+    with browser(ScriptedSandbox([], None)) as client:
+        page = client.get("/").text
+    row = inside_row_html(page, "เก็บเครื่องหมายและโน้ตที่มีคนเพิ่มไว้ใน PDF")
+    markdown, docx = row.split(">DOCX</p>")
+    marks_and_notes = " ".join(shown_text(row).split())
+
+    # Each marking as the Markdown writes it, and as Word shows it.
+    assert "==เจ็ดวัน==" in markdown and "~~เงินสด~~" in markdown and "&lt;u&gt;30,000 บาท&lt;/u&gt;" in markdown
+    assert ">เจ็ดวัน</mark>" in docx and "<s>เงินสด</s>" in docx and "<u>30,000 บาท</u>" in docx
+    assert shown_text(markdown).count("[โน้ต: ขอ") == 1 and shown_text(docx).count("[โน้ต: ขอ") == 1
+    # Yellow means uncertain text, also inside a highlight, and nothing else.
+    assert "ไฮไลต์ทุกสีเป็นสีเขียวใน DOCX ยกเว้นคำที่ OCR ไม่แน่ใจ ซึ่งเป็นสีเหลืองเพื่อเตือนให้ตรวจ" in marks_and_notes
+    assert "ไม่บอกชื่อคนเขียนและวันที่" in marks_and_notes
+    # What is lost without a word in the outputs: colour that is part of the page (ticket 59).
+    assert "ไฮไลต์ที่ติดมากับหน้ากระดาษ" in marks_and_notes
+
+
+def test_the_home_page_says_that_a_kept_scans_notes_come_after_it_not_in_its_image() -> None:
+    with browser(ScriptedSandbox([], None)) as client:
+        page = client.get("/").text
+    reading = " ".join(inside_row(page, "อ่านทีละหน้า ด้วยวิธีที่เหมาะกับหน้านั้น").split())
+
+    assert "รวมไฮไลต์และข้อความที่พิมพ์เพิ่มไว้บนหน้า" in reading
+    assert "โน้ตที่แปะไว้เห็นในภาพเป็นแค่ไอคอน ข้อความของโน้ตจึงอยู่ต่อจากหน้านั้น ทั้งใน DOCX และ Markdown" in reading
+    # The Markdown has no image to show a mark over the scan itself.
+    assert "ส่วนไฮไลต์บนภาพสแกนเห็นได้ใน DOCX เท่านั้น" in reading
+    assert "โน้ตที่เขียนไว้" not in reading and "โน้ตที่พิมพ์ไว้" not in reading
 
 
 def test_the_home_page_loads_nothing_from_another_site_but_the_bot_checks_script() -> None:

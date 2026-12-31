@@ -124,6 +124,10 @@ _Avoid_: annotation, highlight (for uncertain text)
 What someone wrote about the document in a PDF program without putting it on the page: a sticky note, or a comment on a marked passage or on something drawn, such as a circle. The page shows at most an icon, so a reader opens the note to read it. Outputs give its text on its own, labelled as a note, after the text it is beside. Text typed onto the page itself, such as a date filled in on a form, is not a note but part of the page's text.
 _Avoid_: comment, annotation, typed note
 
+**Typed text**:
+Text that someone typed onto a page in a PDF program, over the scan or beside its print, such as an answer filled in on a form or a remark in the margin. The file holds it exactly, so outputs take it from there, in its place among the page's text and without a label. What is printed beside it on the scan is text of its own and stays; print that it covers gives way to it.
+_Avoid_: note, stamp, overlay
+
 **Check box**:
 A small printed square beside a choice on a form or in a table, which a person ticks or crosses to make that choice. Outputs show whether it is ticked, before the text it qualifies; a tick the converter cannot confirm is uncertain text.
 _Avoid_: tick box, checkbox (as one word)

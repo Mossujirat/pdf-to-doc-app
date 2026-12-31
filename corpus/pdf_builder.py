@@ -524,7 +524,11 @@ class Stroke:
     replies: tuple[Reply, ...] = ()
 
 
-def marked(source: bytes, *marks: TextMark | Stroke | Sticky | DrawnOn | Typed, page: int = 0) -> bytes:
+# What a PDF program puts on a page.
+Markup = TextMark | Stroke | Sticky | DrawnOn | Typed
+
+
+def marked(source: bytes, *marks: Markup, page: int = 0) -> bytes:
     """The same PDF, with the marks and notes on one of its pages as annotations."""
     doc = pymupdf.open(stream=source, filetype="pdf")
     on = doc[page]
@@ -592,6 +596,12 @@ def passage_boxes(page: pymupdf.Page, passage: str) -> tuple[tuple[float, float,
     for number, _, box in letters[start : start + len(wanted)]:
         boxes[number] = boxes[number] | box if number in boxes else box
     return tuple((box.x0, box.y0, box.x1, box.y1) for box in boxes.values())
+
+
+def drawn_over(lines: Sequence[Line], passage: str) -> tuple[tuple[float, float, float, float], ...]:
+    """Where a reader who highlights the passage draws over it, on a scan of the lines: where it was printed."""
+    with pymupdf.open(stream=pdf(lines), filetype="pdf") as printed:
+        return passage_boxes(printed[0], passage)
 
 
 def _to_unicode(cmap: str) -> dict[int, str]:
