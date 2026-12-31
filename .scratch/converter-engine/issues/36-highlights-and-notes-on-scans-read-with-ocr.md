@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **Why it is a ticket of its own:** ticket 20 covers text pages only. Grilling the what's-new page on 2026-11-02 found that scans read with OCR had no ticket. It is one of the page's known limitations (`.scratch/web-service/issues/16-whats-new-page.md`), and the release that closes it drops the limitation.
 
@@ -21,3 +21,18 @@
 
 - **One piece of work with ticket 20,** done together in a later round: both need the same way to show a highlight in each output.
 - **Not in this round** (37, 24, 26, 32). Status stays `needs-triage` until then.
+
+**2026-12-31, triage**
+
+Grilled with the user, together with ticket 20, whose Comments hold what both tickets share: which marks count, how each shows in each output, and how notes come out. Only what concerns scans is here.
+
+Decided by the user:
+- **Only marks laid over the scan** in a PDF program count. Highlighter used on the paper before scanning is ticket 59.
+- **A highlight over part of a line** covers whole words, rounded outwards. Its edge may be off by a word or so, which the user prefers to marking the whole line.
+- **A word both highlighted and uncertain** is yellow in DOCX, as the warning matters more; the words around it stay green. Markdown shows both markings.
+- **With images kept,** a scan's notes follow its image in the DOCX, on a page of their own, and only where the scan has notes, since the image shows their icons alone. In Markdown they follow the `[หน้าสแกน]` placeholder.
+- **A mark over a line OCR did not read** is counted in the summary with its page, as ticket 20 says. It also hints at a lost line.
+
+To measure while building:
+- **Where each word lies in a line.** The converter takes only the box of each piece of text from OCR. PaddleOCR has an option for word boxes, `return_word_box`, not tried on Thai here. Otherwise the place is estimated along the box.
+- **The 8 highlights on the scanned supplement** are the real case to check against. That file's pages are stored turned (`/Rotate 270`), so a mark's box must be turned to the page as shown.

@@ -32,7 +32,7 @@ A slower conversion setting that reads OCR pages with a more accurate engine. Th
 _Avoid_: high-quality mode, slow mode
 
 **Kept images**:
-A conversion setting, chosen once for the whole source file, under which the DOCX output shows each scan as an image of the whole page as it looks, highlights and notes included, and each picture as the picture itself, instead of OCR text or a placeholder. The Markdown output gets a placeholder in their place, followed by any trustworthy text the source file already holds on a scan, such as a typed note or the hidden text of a searchable scan. The default is to read scans with OCR.
+A conversion setting, chosen once for the whole source file, under which the DOCX output shows each scan as an image of the whole page as it looks, marked passages and typed text included, and each picture as the picture itself, instead of OCR text or a placeholder. The Markdown output gets a placeholder in their place, followed by any trustworthy text the source file already holds on a scan, such as text typed over it or the hidden text of a searchable scan. Both outputs give a scan's notes after it, since its image shows only their icons. The default is to read scans with OCR.
 _Avoid_: image mode, picture mode
 
 ## Quality
@@ -115,6 +115,14 @@ _Avoid_: side text, row header
 **Filled cell**:
 A table cell without text whose shading is its content, such as a month in which a task runs on a schedule chart. Outputs mark it, so that it does not read as an empty cell. A cell shaded only to set off a heading, a total, an unused part of the table or every other row is not one.
 _Avoid_: shaded cell, coloured cell
+
+**Marked passage**:
+Text that someone highlighted, underlined or struck out in a PDF program after the file was made, to point it out or cross it out for the next reader. Outputs show the mark on the same text. Colour that is part of the page itself, such as a highlight exported from Word or a highlighter used on paper before scanning, does not make one, and neither does a freehand pen line, such as a circle or an arrow.
+_Avoid_: annotation, highlight (for uncertain text)
+
+**Note**:
+What someone wrote about the document in a PDF program without putting it on the page: a sticky note, or a comment on a marked passage. The page shows at most an icon, so a reader opens the note to read it. Outputs give its text on its own, labelled as a note, after the text it is beside. Text typed onto the page itself, such as a date filled in on a form, is not a note but part of the page's text.
+_Avoid_: comment, annotation, typed note
 
 **Check box**:
 A small printed square beside a choice on a form or in a table, which a person ticks or crosses to make that choice. Outputs show whether it is ticked, before the text it qualifies; a tick the converter cannot confirm is uncertain text.
