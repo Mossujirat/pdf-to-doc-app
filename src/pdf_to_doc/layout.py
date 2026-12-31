@@ -12,6 +12,7 @@ from math import ceil
 from statistics import median
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
+from pdf_to_doc.marks import MarkedStretch, PlacedMark, marks_in_block
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
     FILLED_CELL,
@@ -20,6 +21,8 @@ from pdf_to_doc.model import (
     IncompleteTable,
     KeptImage,
     ListItem,
+    Mark,
+    MarkKind,
     PageKind,
     Paragraph,
     Placeholder,
@@ -208,6 +211,7 @@ class Row:
     # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them.
     # One whose middle lies beside a paragraph's later lines comes after it.
     stands_apart: bool = False
+    marks: tuple[MarkedStretch, ...] = ()  # where marked passages lie on its text
 
 
 def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
@@ -320,12 +324,22 @@ class PageRows:
     tables: tuple[PlacedTable, ...] = ()
     incomplete_tables: tuple[PlacedIncompleteTable, ...] = ()  # on OCR pages only
     images: tuple[PlacedImage, ...] = ()
+    marks: tuple[PlacedMark, ...] = ()  # what someone marked on the page, but for marks on its tables
     # On an OCR page the font size is estimated, so it cannot tell headings apart.
     kind: PageKind = "text"
 
 
-def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
-    """The blocks of each page: page furniture removed, rows grouped into headings,
+@dataclass(frozen=True)
+class PageContent:
+    """What the outputs give for a page."""
+
+    blocks: tuple[Block, ...]
+    marks: tuple[MarkKind, ...]  # the kind of each mark that shows on the blocks' text
+    marks_over_no_text: int  # how many marks do not
+
+
+def page_content(pages: list[PageRows]) -> list[PageContent]:
+    """The content of each page: page furniture removed, rows grouped into headings,
     list items and paragraphs. Headings come from text pages only."""
     pages = remove_page_furniture([replace(page, rows=join_on_baselines(page.rows)) for page in pages])
     line_gap = _usual_line_gap(pages)
@@ -350,7 +364,7 @@ def _texts(page: PageRows) -> Iterator[str]:
 
 def _in_reading_order(
     groups: list[list[Row]], page: PageRows, levels: dict[float, int], misread_abbreviations: Set[str]
-) -> tuple[Block, ...]:
+) -> PageContent:
     """The page's blocks, with each image placed before the first text that starts below it, and
     each table, incomplete ones too, in the text of its own column (see `_table_place`). `misread_abbreviations`
     are uncertain text wherever OCR read them."""
@@ -368,12 +382,19 @@ def _in_reading_order(
     ]
     placed.sort(key=lambda item: item[:2])
     blocks: list[Block] = []
+    shown: set[PlacedMark] = set()
     for index, group in enumerate(groups):
         while placed and placed[0][0] <= index:
             blocks.append(placed.pop(0)[2])
-        blocks.append(_block(group, levels, misread_abbreviations))
+        block, marks = _block(group, levels, misread_abbreviations)
+        blocks.append(block)
+        shown |= marks
     blocks.extend(block for *_, block in placed)
-    return tuple(blocks)
+    return PageContent(
+        tuple(blocks),
+        tuple(mark.kind for mark in sorted(shown, key=lambda mark: mark.number)),
+        sum(mark not in shown for mark in page.marks),
+    )
 
 
 def _place(top: float, groups: list[list[Row]]) -> int:
@@ -587,9 +608,12 @@ def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
         previous = joined[-1] if joined else None
         apart = row.stands_apart or (previous is not None and previous.stands_apart)
         if previous and not apart and abs(row.y1 - previous.y1) <= _BASELINE_TOLERANCE * row.size and row.x0 >= previous.x1:
+            before = f"{previous.text.rstrip()} "
+            moved_by = len(before) - (len(row.text) - len(row.text.lstrip()))
             joined[-1] = replace(
                 previous,
-                text=f"{previous.text.rstrip()} {row.text.lstrip()}",
+                text=before + row.text.lstrip(),
+                marks=previous.marks + tuple(stretch.moved(moved_by) for stretch in row.marks),
                 x1=row.x1,
                 y0=min(previous.y0, row.y0),
                 y1=max(previous.y1, row.y1),
@@ -1267,22 +1291,40 @@ def _body_size(pages: list[PageRows]) -> float:
     return sizes.most_common(1)[0][0] if sizes else 0.0
 
 
-def _block(group: list[Row], levels: dict[float, int], misread_abbreviations: Set[str]) -> Block:
-    """A heading when short and larger than the body; a list item when it starts with a
+def _block(
+    group: list[Row], levels: dict[float, int], misread_abbreviations: Set[str]
+) -> tuple[Block, Set[PlacedMark]]:
+    """The block the group's rows make, and the marks that show on its text.
+
+    A heading when short and larger than the body; a list item when it starts with a
     number, letter or bullet; a heading again when short and all bold. A row set out in
     columns is a table row, never a list item or bold heading. Bold headings sit one
     level below the size-based ones."""
     text = repair(join_lines([row.text for row in group]))
     short = len(group) <= _HEADING_MAX_ROWS
+    heading: int | None = None
     if short and group[0].size in levels:
-        return Heading(level=min(levels[group[0].size], DEEPEST_HEADING), text=text)
-    if _starts_list_item(text) and not group[0].in_columns:
+        heading = levels[group[0].size]
+    elif _starts_list_item(text) and not group[0].in_columns:
         item = _BULLET_ITEM.sub("", text)
         uncertain = _uncertain(item, group, misread_abbreviations)
-        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=uncertain)
-    if short and all(row.bold and not row.in_columns for row in group):
-        return Heading(level=min(max(levels.values(), default=0) + 1, DEEPEST_HEADING), text=text)
-    return Paragraph(text, _uncertain(text, group, misread_abbreviations))
+        marks, shown = _marks(item, group, left_out=len(text) - len(item))
+        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=uncertain, marks=marks), shown
+    elif short and all(row.bold and not row.in_columns for row in group):
+        heading = max(levels.values(), default=0) + 1
+    marks, shown = _marks(text, group)
+    if heading is not None:
+        return Heading(level=min(heading, DEEPEST_HEADING), text=text, marks=marks), shown
+    return Paragraph(text, _uncertain(text, group, misread_abbreviations), marks), shown
+
+
+def _marks(text: str, group: list[Row], left_out: int = 0) -> tuple[tuple[Mark, ...], Set[PlacedMark]]:
+    """The marked passages in the text of a block made of the group's rows, and the marks they come
+    from (see `marks_in_block`)."""
+    if not any(row.marks for row in group):
+        return (), frozenset()
+    found = marks_in_block(text, [(row.text, row.marks) for row in group], left_out)
+    return tuple(Mark(mark.kind, *span) for mark, spans in found.items() for span in spans), found.keys()
 
 
 def _uncertain(text: str, group: list[Row], misread_abbreviations: Set[str]) -> tuple[Span, ...]:

@@ -11,7 +11,7 @@ import docx_reader
 import markdown_reader
 import pytest
 from fake_ocr import FailingEngine, FakeEngine
-from pdf_builder import Scan, pdf, protected
+from pdf_builder import Scan, TextMark, marked, pdf, protected
 from sandbox_reader import events, parts
 from word_builder import Image, PageBreak, document, legacy_doc
 
@@ -114,6 +114,18 @@ def test_a_docx_reports_its_pages_and_placeholders() -> None:
             ],
         },
     ]
+
+
+def test_marks_are_reported_by_their_counts_on_the_pages_that_have_any() -> None:
+    plain = pdf(["ผู้รับจ้างต้องส่งงานภายในเจ็ดวัน"], ["หน้าที่สอง"])
+    source = marked(plain, TextMark("highlight", "ผู้รับจ้าง"), TextMark("highlight", "เจ็ดวัน"), TextMark("strikeout", "ภายใน"))
+    source = marked(source, TextMark("underline", ((300, 300, 400, 320),)), page=1)
+
+    [*_, summary] = sandbox(source).events
+    [*_, without] = sandbox(plain).events
+
+    counts = [{"highlights": 2, "strikeouts": 1}, {"marks_over_no_text": 1}]
+    assert summary["pages"] == [page | marks for page, marks in zip(without["pages"], counts, strict=True)]
 
 
 # Refusals: the exit codes are the CLI's

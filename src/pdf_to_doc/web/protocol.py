@@ -80,6 +80,11 @@ class _Page(_Event):
     uncertain: int = Field(ge=0)
     tables: int = Field(ge=0)
     incomplete_tables: int = Field(ge=0)
+    # Sent only when there are any.
+    highlights: int = Field(default=0, ge=0)
+    underlines: int = Field(default=0, ge=0)
+    strikeouts: int = Field(default=0, ge=0)
+    marks_over_no_text: int = Field(default=0, ge=0)
 
 
 class SummaryEvent(_Event):

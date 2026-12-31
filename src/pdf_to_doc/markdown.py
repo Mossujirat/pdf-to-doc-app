@@ -10,19 +10,37 @@ from pdf_to_doc.model import (
     Heading,
     IncompleteTable,
     ListItem,
+    Mark,
+    MarkKind,
     Paragraph,
     Span,
     Table,
     TableCell,
-    stretches,
+    marks_on,
     uncertain_text,
+    without_spaces,
 )
 from pdf_to_doc.summary import Summary
 
 
+# What goes around each kind of marked passage, the outermost first where a stretch of text has several,
+# and around uncertain text, inside them all. By CommonMark's rules, "~~" between a letter, which Thai
+# has where English has a space, and the "<" of a tag opens nothing, so a strikeout goes inside an underline.
+_AROUND_MARKS: dict[MarkKind, tuple[str, str]] = {
+    "underline": ("<u>", "</u>"),
+    "highlight": ("==", "=="),
+    "strikeout": ("~~", "~~"),
+}
+_AROUND_UNCERTAIN = ("<mark>", "</mark>")
+
+
 def render_markdown(document: Document, summary: Summary) -> str:
-    # The tag is written as code, so that viewers show it instead of highlighting, and it is not counted.
-    parts = [f"> **สรุปการแปลง** {summary.headline(uncertain_marked_as='ครอบไว้ด้วย `<mark>`')}"]
+    # The markings are written as code, so that viewers show them instead of highlighting, and they are not counted.
+    headline = summary.headline(
+        f"ครอบไว้ด้วย `{_AROUND_UNCERTAIN[0]}`",
+        {kind: f"ครอบไว้ด้วย `{opening}`" for kind, (opening, _) in _AROUND_MARKS.items()},
+    )
+    parts = [f"> **สรุปการแปลง** {headline}"]
     for page in document.pages:
         parts.append(_page_marker(page.number))
         previous: Block | None = None
@@ -38,24 +56,61 @@ def render_markdown(document: Document, summary: Summary) -> str:
 
 def _render_block(block: Block) -> str:
     if isinstance(block, Heading):
-        return f"{'#' * block.level} {block.text}"
+        return f"{'#' * block.level} {_marked(block.text, (), marks_on(block))}"
     if isinstance(block, ListItem):
-        return f"{'  ' * block.level}- {_marked(block.text, uncertain_text(block))}"
+        return f"{'  ' * block.level}- {_marked(block.text, uncertain_text(block), marks_on(block))}"
     if isinstance(block, Table):
         return _html_table(block) if block.has_merged_cells else _gfm_table(block)
     if isinstance(block, IncompleteTable):
         # The label as a paragraph of its own, then each printed row as one.
         return "\n\n".join([block.label, *(_render_block(row) for row in block.rows)])
     if isinstance(block, Paragraph):
-        return _marked(block.text, uncertain_text(block))
+        return _marked(block.text, uncertain_text(block), marks_on(block))
     return block.text
 
 
-def _marked(text: str, uncertain: tuple[Span, ...], escaped: Callable[[str], str] = lambda text: text) -> str:
-    """The text, escaped as where it goes needs, with each stretch of uncertain text wrapped in a <mark> element."""
-    return "".join(
-        f"<mark>{escaped(piece)}</mark>" if marked else escaped(piece) for marked, piece in stretches(text, uncertain)
-    )
+def _marked(
+    text: str,
+    uncertain: tuple[Span, ...],
+    marks: tuple[Mark, ...] = (),
+    escaped: Callable[[str], str] = lambda text: text,
+) -> str:
+    """The text, escaped as where it goes needs, with each marked passage and each stretch of uncertain
+    text wrapped in its markings. They always nest: where two overlap in part, the inner one is
+    closed and opened again. No marking starts or ends at a space, where Markdown would not read it."""
+    layers = [
+        (around, [(mark.start, mark.end) for mark in marks if mark.kind == kind]) for kind, around in _AROUND_MARKS.items()
+    ]
+    layers.append((_AROUND_UNCERTAIN, list(uncertain)))
+
+    def wrapped(start: int, end: int, layer: int) -> str:
+        if layer == len(layers):
+            return escaped(text[start:end])
+        (opening, closing), spans = layers[layer]
+        written = ""
+        position = start
+        for span_start, span_end in _clipped(text, spans, start, end):
+            inside = wrapped(span_start, span_end, layer + 1)
+            written += f"{wrapped(position, span_start, layer + 1)}{opening}{inside}{closing}"
+            position = span_end
+        return written + wrapped(position, end, layer + 1)
+
+    return wrapped(0, len(text), 0)
+
+
+def _clipped(text: str, spans: list[Span], start: int, end: int) -> list[Span]:
+    """The parts of the spans between two positions, in order, those that touch or overlap made one,
+    without the spaces at their ends."""
+    parts: list[Span] = []
+    for span_start, span_end in sorted(spans):
+        span_start, span_end = max(span_start, start), min(span_end, end)
+        if span_start >= span_end:
+            continue
+        if parts and span_start <= parts[-1][1]:
+            parts[-1] = (parts[-1][0], max(span_end, parts[-1][1]))
+        else:
+            parts.append((span_start, span_end))
+    return [trimmed for part in parts if (trimmed := without_spaces(text, *part))[0] < trimmed[1]]
 
 
 def _gfm_table(table: Table) -> str:
@@ -90,7 +145,7 @@ def _html_table(table: Table) -> str:
 def _cell(cell: TableCell, escaped: Callable[[str], str]) -> str:
     """A cell's text, escaped as its table needs, with its uncertain text in <mark> elements and
     a <br> where it keeps a line break."""
-    return _marked(cell.text, uncertain_text(cell), escaped).replace("\n", "<br>")
+    return _marked(cell.text, uncertain_text(cell), escaped=escaped).replace("\n", "<br>")
 
 
 _PAGE_MARKER = re.compile(r"^<!-- page (\d+) -->$", re.MULTILINE)

@@ -66,6 +66,8 @@ class Run:
     thai_size: float
     thai_bold: bool
     highlight: str | None  # the highlight colour, such as "yellow"
+    underline: bool = False
+    strikethrough: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,8 @@ def runs(paragraph: Paragraph) -> list[Run]:
                 thai_size=_size(levels, "w:szCs"),
                 thai_bold=_toggle(levels, "w:bCs"),
                 highlight=_value(levels, "w:highlight"),
+                underline=_value(levels, "w:u") not in (None, "none"),
+                strikethrough=_toggle(levels, "w:strike"),
             )
         )
     return looks

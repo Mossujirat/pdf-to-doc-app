@@ -16,7 +16,7 @@ from pdf_to_doc.intake import MAX_BYTES, MAX_PAGES, PasswordRequired
 from pdf_to_doc.model import IncompleteTable, Placeholder
 from pdf_to_doc.progress import Stage
 from pdf_to_doc.refusals import refusal_message, too_large_unmeasured
-from pdf_to_doc.summary import PageSummary
+from pdf_to_doc.summary import MARK_NAMES, PageSummary
 from pdf_to_doc.validation import MIN_DICTIONARY_SHARE, MIN_WORDS_TO_JUDGE
 from pdf_to_doc.web.bot_check import ACTION, SCRIPT
 from pdf_to_doc.web.conversions import Conversion
@@ -623,8 +623,9 @@ def _what_became_of_it(conversion: Conversion) -> str:
 
 def _page_rows(conversion: Conversion) -> str:
     """A finished conversion's pages: how each was read, or that it was kept as an image, and what
-    on it the visitor should check. A page with uncertain text or an incomplete table is tagged to
-    check, as the summary's headline says. Tables on OCR pages are noted apart from placeholders."""
+    on it the visitor should check. A page with uncertain text, an incomplete table or a mark
+    over no text is tagged to check, as the summary's headline says. Tables on OCR pages are noted
+    apart from placeholders. Marks over text are noted, but give nothing to check."""
     assert conversion.summary is not None
     rows = []
     for page in conversion.summary.pages:
@@ -641,6 +642,11 @@ def _page_rows(conversion: Conversion) -> str:
             notes.append(f"{IncompleteTable.name} {page.incomplete_tables}")
         for kind in dict.fromkeys(page.placeholders):
             notes.append(f"{Placeholder(kind).name} {page.placeholders.count(kind)}")
+        for mark, name in MARK_NAMES.items():
+            if count := page.marks(mark):
+                notes.append(f"{name} {count}")
+        if page.marks_over_no_text:
+            notes.append(f"เครื่องหมายไม่อยู่บนข้อความ {page.marks_over_no_text}")
         noted = escape(" · ".join(notes)) if notes else '<span class="none">–</span>'
         if _to_check(page):
             noted = f'<span class="chip chip--warn">ตรวจ</span> {noted}'
@@ -650,7 +656,7 @@ def _page_rows(conversion: Conversion) -> str:
 
 def _to_check(page: PageSummary) -> bool:
     """Whether the visitor should check the page against the original."""
-    return bool(page.uncertain or page.incomplete_tables)
+    return bool(page.uncertain or page.incomplete_tables or page.marks_over_no_text)
 
 
 def _step_at(conversion: Conversion) -> str:

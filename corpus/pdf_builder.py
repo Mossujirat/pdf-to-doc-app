@@ -28,7 +28,8 @@ The same inputs always give the same bytes, so generated files can be committed.
 For intake tests, `protected` encrypts a built PDF, which gives different bytes on
 every run, and `grown_to` pads one to an exact size. `remapped` rewrites a built
 PDF's fonts so that its text layer reports some characters as others. `highlighted`
-marks a passage of a built PDF's first page, as a reader does in a PDF editor.
+fills a box over a built PDF's first page, and `marked` marks passages on it with a
+PDF program's own tools: a `TextMark` with its text tools, a `Stroke` with a pen.
 """
 
 import re
@@ -434,6 +435,75 @@ def highlighted(source: bytes, box: tuple[float, float, float, float]) -> bytes:
     data: bytes = doc.tobytes(garbage=3, deflate=True, no_new_id=True)
     doc.close()
     return data
+
+
+# The kind of mark a PDF program's text tools make, by its name in the PDF, in lower case.
+TextMarkKind = Literal["highlight", "underline", "squiggly", "strikeout"]
+# The flags that keep an annotation off the page: hidden, and not shown on screen.
+HIDDEN, NO_VIEW = 2, 32
+
+
+@dataclass(frozen=True)
+class TextMark:
+    """A mark made with a PDF program's text tools: over a passage, however many lines it runs
+    over, or over boxes (x0, y0, x1, y1) on the page as shown."""
+
+    kind: TextMarkKind
+    over: str | tuple[tuple[float, float, float, float], ...]
+    flags: int = 4  # printed, as PDF programs set
+
+
+@dataclass(frozen=True)
+class Stroke:
+    """A line drawn by hand in a PDF program through `points` on the page as shown, with its pen or,
+    as a `highlighter`, with the tool that says so in the file."""
+
+    points: tuple[tuple[float, float], ...]
+    width: float
+    highlighter: bool = True
+    flags: int = 4
+
+
+def marked(source: bytes, *marks: TextMark | Stroke, page: int = 0) -> bytes:
+    """The same PDF, with the marks on one of its pages as annotations."""
+    doc = pymupdf.open(stream=source, filetype="pdf")
+    on = doc[page]
+    for mark in marks:
+        if isinstance(mark, Stroke):
+            points = [tuple(pymupdf.Point(point) * on.derotation_matrix) for point in mark.points]
+            annotation = on.add_ink_annot([points])
+            annotation.set_border(width=mark.width)
+            annotation.set_colors(stroke=(1, 0.9, 0) if mark.highlighter else (1, 0, 0))
+            annotation.update(opacity=0.5 if mark.highlighter else 1)
+            if mark.highlighter:
+                doc.xref_set_key(annotation.xref, "IT", "/InkHighlight")
+        else:
+            boxes = passage_boxes(on, mark.over) if isinstance(mark.over, str) else mark.over
+            quads = [pymupdf.Rect(box).quad * on.derotation_matrix for box in boxes]
+            annotation = getattr(on, f"add_{mark.kind}_annot")(quads=quads)
+        annotation.set_flags(mark.flags)
+    data: bytes = doc.tobytes(garbage=3, deflate=True, no_new_id=True)
+    doc.close()
+    return data
+
+
+def passage_boxes(page: pymupdf.Page, passage: str) -> tuple[tuple[float, float, float, float], ...]:
+    """The box around each printed line's part of a passage, as a PDF program selects it: found by its
+    letters, spaces aside, so that it can run over several lines."""
+    layout = page.get_text("rawdict", textpage=page.get_textpage(clip=page.rect, matrix=page.rotation_matrix))
+    letters = [
+        (number, char["c"], pymupdf.Rect(char["bbox"]))
+        for number, line in enumerate(line for block in layout["blocks"] for line in block.get("lines", ()))
+        for span in line["spans"]
+        for char in span["chars"]
+        if not char["c"].isspace()
+    ]
+    wanted = "".join(passage.split())
+    start = "".join(char for _, char, _ in letters).index(wanted)
+    boxes: dict[int, pymupdf.Rect] = {}
+    for number, _, box in letters[start : start + len(wanted)]:
+        boxes[number] = boxes[number] | box if number in boxes else box
+    return tuple((box.x0, box.y0, box.x1, box.y1) for box in boxes.values())
 
 
 def _to_unicode(cmap: str) -> dict[int, str]:

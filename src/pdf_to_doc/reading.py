@@ -16,7 +16,8 @@ import numpy.typing as npt
 import pymupdf
 
 from pdf_to_doc.columns import in_reading_order
-from pdf_to_doc.layout import EDGE_BAND, PageRows, PlacedImage, Row, body_text_share, page_blocks
+from pdf_to_doc.layout import EDGE_BAND, PageRows, PlacedImage, Row, body_text_share, page_content
+from pdf_to_doc.marks import marks_hidden, page_marks
 from pdf_to_doc.model import Document, KeptImage, Page, PageKind, Placeholder
 from pdf_to_doc.ocr import OcrEngine, PageImage, read_page, render, softened
 from pdf_to_doc.pdf_images import kept_page, pictures_hidden
@@ -68,17 +69,24 @@ def read_pdf(
     read with OCR needs one. With `keep_images`, a scan is kept as an image of the page instead.
     `progress` hears before each page image is made, and before each OCR page is read."""
     pages = list(pdf.pages())
-    rows = [text_rows(page) for page in pages]
-    # A scan's text layer is checked too, as the text laid over it is kept.
-    untrusted = {index for index, page_rows in enumerate(rows) if not trusted(page_rows)}
-    kinds = [_kind(page, rows[index], index in untrusted, keep_images) for index, page in enumerate(pages)]
-    # The OCR pages that are not scans, judged by the text layer before an untrusted one is
-    # dropped. With images kept, every scan is kept, so every OCR page is one of them.
-    crisp = {
-        index
-        for index, kind in enumerate(kinds)
-        if kind == "ocr" and (keep_images or not _is_scan(pages[index], rows[index]))
-    }
+    marks = [page_marks(page) for page in pages]
+    with marks_hidden(pages):
+        rows = [text_rows(page, page_marked) for page, page_marked in zip(pages, marks)]
+        # A scan's text layer is checked too, as the text laid over it is kept.
+        untrusted = {index for index, page_rows in enumerate(rows) if not trusted(page_rows)}
+        kinds = [_kind(page, rows[index], index in untrusted, keep_images) for index, page in enumerate(pages)]
+        # The OCR pages that are not scans, judged by the text layer before an untrusted one is
+        # dropped. With images kept, every scan is kept, so every OCR page is one of them.
+        crisp = {
+            index
+            for index, kind in enumerate(kinds)
+            if kind == "ocr" and (keep_images or not _is_scan(pages[index], rows[index]))
+        }
+    for index, kind in enumerate(kinds):
+        if kind != "text":
+            # Marks show on text pages only so far, and are not said to be missing on other pages.
+            unmarked = tuple(replace(row, marks=()) for row in rows[index].rows)
+            rows[index] = replace(rows[index], rows=unmarked, marks=())
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
         # read with OCR or kept.
@@ -123,11 +131,13 @@ def read_pdf(
                 number=index + 1,
                 kind=rows[index].kind,
                 # A kept page's own text, such as a note typed over it, follows its placeholder.
-                blocks=(Placeholder("scan", kept[index]), *blocks) if index in kept else blocks,
+                blocks=(Placeholder("scan", kept[index]), *content.blocks) if index in kept else content.blocks,
                 engine=engines.get(index),
+                marks=content.marks,
+                marks_over_no_text=content.marks_over_no_text,
                 untrusted_text_layer=index in untrusted,
             )
-            for index, blocks in enumerate(page_blocks(rows))
+            for index, content in enumerate(page_content(rows))
         )
     )
 

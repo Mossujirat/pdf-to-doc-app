@@ -175,6 +175,11 @@ _SEPARATOR_ROW = r"\|?[ \t:-]*-{3,}[ \t:|-]*$"
 # Headings, quotes, list bullets and table separator rows.
 _LINE_MARKUP = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]+|>[ \t]?|[-*+][ \t]+|{_SEPARATOR_ROW})", re.MULTILINE)
 _EMPHASIS = re.compile(r"\*\*|__")
+# What wraps a highlighted passage, ==so==, and one struck out, ~~so~~. Around a space, or in a longer
+# row of the same sign, the signs are text.
+_HIGHLIGHT_OR_STRIKEOUT = tuple(
+    re.compile(rf"(?<!{sign}){sign}{sign}(?![\s{sign}])(.+?)(?<![\s{sign}]){sign}{sign}(?!{sign})") for sign in "=~"
+)
 _TABLE_PIPE = re.compile(r"\|")
 _WHITESPACE = re.compile(r"\s+")
 _BYTE_ORDER_MARK = "\ufeff"
@@ -190,6 +195,8 @@ def visible_text(markdown: str) -> str:
     text = _TAG.sub(" ", text)
     text = _LINE_MARKUP.sub("", text)
     text = _EMPHASIS.sub("", text)
+    for wrapped in _HIGHLIGHT_OR_STRIKEOUT:
+        text = wrapped.sub(r"\1", text)
     text = _TABLE_PIPE.sub(" ", text)
     text = html.unescape(text)
     text = unicodedata.normalize("NFC", text)

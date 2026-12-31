@@ -13,8 +13,9 @@ SARA_AM = "\u0e33"
 SOFT_HYPHEN = "\u00ad"
 # Zero-width space, non-joiner, joiner, word joiner and byte order mark.
 ZERO_WIDTH = "\u200b\u200c\u200d\u2060\ufeff"
+INVISIBLE = ZERO_WIDTH + SOFT_HYPHEN
 
-_INVISIBLE = re.compile(f"[{ZERO_WIDTH}{SOFT_HYPHEN}]")
+_INVISIBLE = re.compile(f"[{INVISIBLE}]")
 # Thai consonants, vowels and marks: everything from ko kai to yamakkan.
 THAI_LETTER = r"[\u0e01-\u0e4e]"
 THAI_CONSONANT = r"[\u0e01-\u0e2e]"
@@ -31,6 +32,7 @@ MARK = r"[\u0e31\u0e33-\u0e3a\u0e47-\u0e4e]"
 # The marks above a consonant: mai han-akat, sara am's nikhahit, sara i to sara uee, and
 # maitaikhu to yamakkan.
 UPPER_MARK = r"[\u0e31\u0e33-\u0e37\u0e47-\u0e4e]"
+_MARK = re.compile(MARK)
 _SPACE_BEFORE_MARK = re.compile(rf"(?<={THAI_LETTER})\s+(?={MARK})")
 # Sara aa stored before nikhahit instead of after it.
 _SARA_AA_NIKHAHIT = "\u0e32\u0e4d"
@@ -71,6 +73,11 @@ def repair(text: str) -> str:
     text = _SPACE_BEFORE_MARK.sub("", text)
     text = text.replace(_SARA_AA_NIKHAHIT, SARA_AM)
     return reorder_vowels(text)
+
+
+def is_thai_mark(char: str) -> bool:
+    """Whether the character is a vowel or tone mark written on the letter before it, sara am included."""
+    return bool(_MARK.match(char))
 
 
 def is_thai(char: str) -> bool:

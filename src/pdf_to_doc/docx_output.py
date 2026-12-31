@@ -28,10 +28,13 @@ from pdf_to_doc.model import (
     IncompleteTable,
     KeptImage,
     ListItem,
+    Mark,
+    MarkKind,
     Placeholder,
     Span,
     Table,
     TableCell,
+    marks_on,
     stretches,
     uncertain_text,
 )
@@ -50,6 +53,9 @@ _LARGEST_PAGE = Pt(LARGEST_PAGE)  # Word takes no page larger either way
 _A4_WIDTH, _A4_HEIGHT = Mm(210), Mm(297)
 _MARGIN = Cm(2.54)
 _TEXT_WIDTH, _TEXT_HEIGHT = Emu(_A4_WIDTH - 2 * _MARGIN), Emu(_A4_HEIGHT - 2 * _MARGIN)
+
+# How the summary says each kind of marked passage shows.
+_PASSAGES_MARKED_AS: dict[MarkKind, str] = {"highlight": "ไฮไลต์สีเขียว", "underline": "แสดงด้วยเส้นใต้", "strikeout": "แสดงด้วยเส้นขีดฆ่า"}
 
 # A run of English: from a letter or digit to a letter or digit, holding ASCII spaces
 # and punctuation, typographic apostrophes and the en dash in between.
@@ -70,7 +76,7 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     a4 = deepcopy(section._sectPr)  # the section properties of every page not kept as an image
     summary_paragraph = word.add_paragraph()
     _add_text(summary_paragraph, "สรุปการแปลง", bold=True)
-    _add_text(summary_paragraph, f" {summary.headline(uncertain_marked_as='ไฮไลต์สีเหลือง')}")
+    _add_text(summary_paragraph, f" {summary.headline('ไฮไลต์สีเหลือง', _PASSAGES_MARKED_AS)}")
     writing = a4  # the properties of the section being written
     # The block written last, on this page or the one before, if nothing lies between: Word joins
     # tables that touch into one.
@@ -175,7 +181,7 @@ def _add_block(word: WordDocument, block: Block, unmarked_list_id: int) -> WordP
         numbering.get_or_add_numId().val = unmarked_list_id
     else:
         paragraph = word.add_paragraph()
-    _add_text(paragraph, block.text, uncertain=uncertain_text(block))
+    _add_text(paragraph, block.text, uncertain=uncertain_text(block), marks=marks_on(block))
     return paragraph
 
 
@@ -281,20 +287,33 @@ def _set_font(run_properties: BaseOxmlElement, size: float) -> None:
         element.set(qn("w:val"), str(round(size * 2)))  # half-points
 
 
-def _add_text(paragraph: WordParagraph, text: str, *, bold: bool = False, uncertain: tuple[Span, ...] = ()) -> None:
+def _add_text(
+    paragraph: WordParagraph,
+    text: str,
+    *,
+    bold: bool = False,
+    uncertain: tuple[Span, ...] = (),
+    marks: tuple[Mark, ...] = (),
+) -> None:
     """Thai goes in runs marked complex script, so Word breaks its lines between words. English
     words get runs of their own without the mark, or Word would proof them as Thai. Uncertain
-    text is highlighted yellow."""
-    for highlighted, stretch in stretches(text, uncertain):
-        for latin, piece in _pieces(stretch):
+    text is highlighted yellow, also inside a highlighted passage, whose other text is green."""
+    for stretch in stretches(text, uncertain, marks):
+        for latin, piece in _pieces(stretch.text):
             run = paragraph.add_run(piece)
             if not latin and _THAI.search(piece):
                 run.font.complex_script = True
             if bold:
                 # Thai is drawn with the complex-script bold, other text with the plain one.
                 run.font.bold = run.font.cs_bold = True
-            if highlighted:
+            if stretch.uncertain:
                 run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+            elif "highlight" in stretch.marks:
+                run.font.highlight_color = WD_COLOR_INDEX.BRIGHT_GREEN
+            if "underline" in stretch.marks:
+                run.font.underline = True
+            if "strikeout" in stretch.marks:
+                run.font.strike = True
 
 
 def _pieces(text: str) -> list[tuple[bool, str]]:

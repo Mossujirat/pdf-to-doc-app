@@ -48,7 +48,7 @@ A reference file holds what a reader sees on the page, written as Markdown:
 
 Both the output page and its reference are reduced to visible text before comparison:
 - HTML comments are removed.
-- Inline tags such as `<mark>` (uncertain text) are removed without leaving a gap. Other tags, such as table cells, leave a space.
+- Inline tags such as `<mark>` (uncertain text) are removed without leaving a gap, and so are the `==` and `~~` that wrap a marked passage. Other tags, such as table cells, leave a space.
 - HTML entities such as `&amp;` become the characters they stand for.
 - Markdown heading, quote, list bullet, table and `**`/`__` emphasis markup is removed.
 - The text is put into Unicode NFC. NFKC is never applied: it would split sara am into two characters and hide that damage.

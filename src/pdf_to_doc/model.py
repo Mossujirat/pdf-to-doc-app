@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import ClassVar, Literal, assert_never
 
 # How a page was read: from its text layer, with OCR, or not at all, as a scan kept as an image.
@@ -14,18 +15,31 @@ FILLED_CELL = "■"
 LARGEST_PAGE = 22 * 72
 # Where a stretch of a block's text starts and ends, as positions in its text.
 Span = tuple[int, int]
+# How someone marked a passage in a PDF program.
+MarkKind = Literal["highlight", "underline", "strikeout"]
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A stretch of a block's text that lies in a marked passage."""
+
+    kind: MarkKind
+    start: int
+    end: int
 
 
 @dataclass(frozen=True)
 class Paragraph:
     text: str
     uncertain: tuple[Span, ...] = ()  # uncertain text, in order
+    marks: tuple[Mark, ...] = ()
 
 
 @dataclass(frozen=True)
 class Heading:
     level: int  # 1 is the most prominent, DEEPEST_HEADING the least
     text: str
+    marks: tuple[Mark, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +48,7 @@ class ListItem:
     bulleted: bool  # the item had a bullet rather than its own number or letter
     level: int = 0  # how deep in a list within a list, 0 the outermost; text pages tell no depth
     uncertain: tuple[Span, ...] = ()  # uncertain text, in order
+    marks: tuple[Mark, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,18 +136,55 @@ def uncertain_text(part: Block | TableCell) -> tuple[Span, ...]:
     return part.uncertain if isinstance(part, (Paragraph, ListItem, TableCell)) else ()
 
 
-def stretches(text: str, uncertain: tuple[Span, ...]) -> list[tuple[bool, str]]:
-    """The text cut into its uncertain stretches and the rest, in order, each flagged True if uncertain."""
-    pieces: list[tuple[bool, str]] = []
-    position = 0
-    for start, end in uncertain:
-        if start > position:
-            pieces.append((False, text[position:start]))
-        pieces.append((True, text[start:end]))
-        position = end
-    if position < len(text):
-        pieces.append((False, text[position:]))
-    return pieces
+def marks_on(part: Block | TableCell) -> tuple[Mark, ...]:
+    """The marked passages in a block's text. A cell's are not told yet."""
+    return part.marks if isinstance(part, (Paragraph, Heading, ListItem)) else ()
+
+
+def without_spaces(text: str, start: int, end: int) -> Span:
+    """The span without the whitespace at either end."""
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    return start, end
+
+
+def merged(text: str, spans: list[Span]) -> tuple[Span, ...]:
+    """The spans in order, empty ones dropped, and those that touch, overlap or lie only
+    spaces apart made one. A line break kept in a table's cell parts its items, so stretches
+    either side of it stay two."""
+    merged: list[Span] = []
+    for start, end in sorted(span for span in spans if span[0] < span[1]):
+        between = text[merged[-1][1] : start] if merged else ""
+        if merged and (start <= merged[-1][1] or (between.isspace() and "\n" not in between)):
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A stretch of a block's text that is marked one way all through."""
+
+    text: str
+    uncertain: bool
+    marks: frozenset[MarkKind]
+
+
+def stretches(text: str, uncertain: tuple[Span, ...], marks: tuple[Mark, ...] = ()) -> list[Stretch]:
+    """The text cut wherever uncertain text or a marked passage starts or ends, in order."""
+    edges = {0, len(text), *(edge for span in uncertain for edge in span)}
+    edges |= {edge for mark in marks for edge in (mark.start, mark.end)}
+    return [
+        Stretch(
+            text[start:end],
+            any(span_start <= start and end <= span_end for span_start, span_end in uncertain),
+            frozenset(mark.kind for mark in marks if mark.start <= start and end <= mark.end),
+        )
+        for start, end in pairwise(sorted(edges))
+    ]
 
 
 @dataclass(frozen=True)
@@ -141,6 +193,8 @@ class Page:
     kind: PageKind
     blocks: tuple[Block, ...]
     engine: str | None = None  # the OCR engine that read an OCR page
+    marks: tuple[MarkKind, ...] = ()  # the kind of each mark that shows on the page's text, however many lines it runs over
+    marks_over_no_text: int = 0  # marks that lie over none of the text the outputs give for the page
     # Its text layer was there but could not be trusted, so none of it was used: the page was
     # read with OCR instead, or, kept as an image, gave no text.
     untrusted_text_layer: bool = False

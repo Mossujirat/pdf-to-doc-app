@@ -142,6 +142,21 @@ def test_inline_markup_such_as_uncertain_text_marks_does_not_split_words() -> No
     assert score.broken.total == 0
 
 
+def test_the_markings_of_marked_passages_do_not_count_as_errors() -> None:
+    output = "ผู้รับจ้างต้อง==ส่งงาน ~~ภายใน<u>เจ็ด</u>วัน~~== และ==**รายงาน**==ทุก~~เดือน~~"
+
+    score = score_page(output=output, reference="ผู้รับจ้างต้องส่งงาน ภายในเจ็ดวัน และรายงานทุกเดือน")
+
+    assert score.edits == 0
+    assert score.broken.total == 0
+
+
+def test_equals_signs_and_tildes_that_wrap_no_text_are_text() -> None:
+    for text in ("ถ้า a == b และ c == d", "ความยาว ~~ 5 เมตร", "======", "รวม =====", "a ==b", "~~~~"):
+        assert score_page(output=text, reference="").characters == 0
+        assert score_page(output="", reference=text).characters == len(text)
+
+
 def test_angle_brackets_in_text_are_not_mistaken_for_markup() -> None:
     text = "ราคา <5 บาท และ >3 บาท"
 

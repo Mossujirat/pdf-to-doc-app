@@ -10,6 +10,7 @@ import pymupdf
 from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell
 from pdf_to_doc.layout import EDGE_BAND, Box, CellLine, PageRows, PlacedImage, PlacedTable, RawCell, Row, set_among, turned_to_read
+from pdf_to_doc.marks import PlacedMark, Upright, marked_stretches
 from pdf_to_doc.model import LARGEST_PAGE
 from pdf_to_doc.pdf_images import placed_images
 from pdf_to_doc.row_labels import down_the_page, with_row_labels
@@ -28,6 +29,9 @@ _COLUMN_GAP = 2.0
 _WORD_BREAK_GAP = 0.5
 # Cell edges closer than this (points) are the same grid line.
 _GRID_TOLERANCE = 1.0
+# How tall a letter without marks is taken to be, as a share of the font size, for telling whether
+# a mark covers it. Fonts differ: a capital is about 0.7, and a Thai consonant 0.4 to 0.6.
+_LETTER_HEIGHT = 0.6
 # Lines whose baselines differ by less than this share of the font size are on one row.
 _BASELINE_TOLERANCE = 0.3
 
@@ -49,6 +53,18 @@ class _Char:
     bold: bool
     line: int  # index of the printed line it belongs to
     turn: int  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
+    origin: tuple[float, float]  # where it starts on its baseline
+
+    @property
+    def upright(self) -> Upright:
+        """The line up the character through its middle (see `Upright`), as it lies on the page."""
+        x0, y0, x1, y1 = self.box
+        height = _LETTER_HEIGHT * self.size
+        if self.turn:
+            foot, middle = self.origin[0], (y0 + y1) / 2
+            return (foot, middle), (foot - height if self.turn == 90 else foot + height, middle)
+        middle, foot = (x0 + x1) / 2, self.origin[1]
+        return (middle, foot), (middle, foot - height)
 
 
 @dataclass(frozen=True)
@@ -96,9 +112,10 @@ def _inside(x: float, y: float, box: Box) -> bool:
     return box[0] <= x <= box[2] and box[1] <= y <= box[3]
 
 
-def text_rows(page: pymupdf.Page) -> PageRows:
+def text_rows(page: pymupdf.Page, marks: tuple[PlacedMark, ...] = ()) -> PageRows:
     """The page's text layer, and the images drawn on it, placed on the page as it is shown.
-    Every character ends up exactly once: in a table cell, or in a row."""
+    Every character ends up exactly once: in a table cell, or in a row. The rows carry the `marks`
+    that lie on them. Those on a table are not told yet, so the page holds only the others."""
     layout = _as_shown(page)
     images = placed_images(layout["blocks"])
     lines = [line for block in layout["blocks"] if block["type"] == 0 for line in block["lines"]]
@@ -131,9 +148,14 @@ def text_rows(page: pymupdf.Page) -> PageRows:
         for char in word.chars:
             left_by_line.setdefault(char.line, []).append(char)
     rows = tuple(
-        _row(chars) for _, chars in sorted(left_by_line.items()) if any(not char.text.isspace() for char in chars)
+        _row(chars, marks) for _, chars in sorted(left_by_line.items()) if any(not char.text.isspace() for char in chars)
     )
-    return PageRows(rows=rows, width=page.rect.width, height=page.rect.height, tables=tables, images=images)
+    off_tables = tuple(
+        mark for mark in marks if not any(mark.lies_in(table.x0, table.top, table.x1, table.bottom) for table in tables)
+    )
+    return PageRows(
+        rows=rows, width=page.rect.width, height=page.rect.height, tables=tables, images=images, marks=off_tables
+    )
 
 
 def kept_pictures(page: pymupdf.Page) -> tuple[PlacedImage, ...]:
@@ -163,7 +185,7 @@ def _words(index: int, line: dict[str, Any]) -> list[_Word]:
         bold = _is_bold(span)
         for raw in span["chars"]:
             x0, y0, x1, y1 = raw["bbox"]
-            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index, turn)
+            char = _Char(raw["c"], (x0, y0, x1, y1), span["size"], bold, index, turn, raw["origin"])
             starts_word = (
                 previous is None
                 or (previous.text.isspace() and not char.text.isspace())
@@ -186,15 +208,17 @@ def _turn(line: dict[str, Any]) -> int:
     return 90 if down < 0 else 270
 
 
-def _row(chars: list[_Char]) -> Row:
+def _row(chars: list[_Char], marks: tuple[PlacedMark, ...]) -> Row:
+    text, placed = _spaced(chars)
     return Row(
-        text=_text_of(chars),
+        text=text,
         x0=min(char.box[0] for char in chars),
         y0=min(char.box[1] for char in chars),
         x1=max(char.box[2] for char in chars),
         y1=max(char.box[3] for char in chars),
         size=round(max(char.size for char in chars), 1),
         bold=all(char.bold for char in chars if not char.text.isspace()),
+        marks=marked_stretches(text, [char.upright if char else None for char in placed], marks),
     )
 
 
@@ -355,7 +379,13 @@ def _is_bold(span: dict[str, Any]) -> bool:
 
 
 def _text_of(chars: list[_Char]) -> str:
-    """Characters of one printed line, with spaces where words are set apart.
+    """Characters of one printed line, with spaces where words are set apart (see `_spaced`)."""
+    return _spaced(chars)[0]
+
+
+def _spaced(chars: list[_Char]) -> tuple[str, list[_Char | None]]:
+    """The text of one printed line's characters, with spaces where words are set apart, and what
+    each character of it was made from: None for a space put in.
 
     PyMuPDF already separates Latin words that are set apart without a space
     character, and never splits Thai. It does not separate Thai from a
@@ -363,14 +393,17 @@ def _text_of(chars: list[_Char]) -> str:
     boundaries are handled here.
     """
     text = ""
+    placed: list[_Char | None] = []
     previous_end = 0.0
     for char in chars:
         start, end = char.box[0], char.box[2]
         if text and _starts_a_new_word(text[-1], char.text, start - previous_end, char.size):
             text += " "
+            placed.append(None)
         text += char.text
+        placed += [char] * len(char.text)
         previous_end = end
-    return text
+    return text, placed
 
 
 def _starts_a_new_word(before: str, after: str, gap: float, font_size: float) -> bool:

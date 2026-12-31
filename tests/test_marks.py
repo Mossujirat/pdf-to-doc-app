@@ -1,0 +1,397 @@
+"""Marked passages: what someone highlighted, underlined or struck out in a PDF program shows on the
+same text in both outputs, and the summary counts it."""
+
+import pymupdf
+import pytest
+from docx.text.paragraph import Paragraph
+from docx_reader import read_docx, runs
+from fake_ocr import FakeEngine
+from markdown_reader import page_texts
+from pdf_builder import (
+    HIDDEN,
+    LEFT,
+    LINE_HEIGHT,
+    NO_VIEW,
+    TOP,
+    Grid,
+    Line,
+    Picture,
+    Scan,
+    Spaced,
+    Stroke,
+    Styled,
+    TextMark,
+    Turn,
+    highlighted,
+    marked,
+    passage_boxes,
+    pdf,
+)
+
+from pdf_to_doc import ConversionResult, convert
+
+CLAUSE = "ผู้รับจ้างต้องส่งงานภายในเจ็ดวัน"
+SARA_AA, SARA_AM, NIKHAHIT, MAI_EK, SARA_II = "\u0e32", "\u0e33", "\u0e4d", "\u0e48", "\u0e35"
+
+
+def markdown_pages(source: bytes) -> list[str]:
+    return page_texts(convert(source).output.decode("utf-8"))
+
+
+def summary_of(result: ConversionResult) -> str:
+    return result.output.decode("utf-8").split("<!-- page 1 -->")[0]
+
+
+def word_box(source: bytes, passage: str) -> tuple[tuple[float, float, float, float], ...]:
+    with pymupdf.open(stream=source, filetype="pdf") as doc:
+        return passage_boxes(doc[0], passage)
+
+
+def word_runs(source: bytes) -> list[tuple[str, str | None, bool, bool]]:
+    """Each run on the first page of the DOCX: its text, its highlight, and whether it is underlined and struck out."""
+    [blocks, *_] = read_docx(convert(source, to="docx").output).pages
+    paragraphs = [block for block in blocks if isinstance(block, Paragraph)]
+    return [(run.text, run.highlight, run.underline, run.strikethrough) for block in paragraphs for run in runs(block)]
+
+
+# What counts as a mark
+
+
+@pytest.mark.parametrize(
+    ("kind", "in_markdown", "in_word"),
+    [
+        ("highlight", "==ภายในเจ็ดวัน==", ("ภายในเจ็ดวัน", "green", False, False)),
+        ("underline", "<u>ภายในเจ็ดวัน</u>", ("ภายในเจ็ดวัน", None, True, False)),
+        ("squiggly", "<u>ภายในเจ็ดวัน</u>", ("ภายในเจ็ดวัน", None, True, False)),
+        ("strikeout", "~~ภายในเจ็ดวัน~~", ("ภายในเจ็ดวัน", None, False, True)),
+    ],
+)
+def test_each_kind_of_mark_shows_on_its_text_in_both_outputs(
+    kind: str, in_markdown: str, in_word: tuple[str, str | None, bool, bool]
+) -> None:
+    source = marked(pdf([CLAUSE]), TextMark(kind, "ภายในเจ็ดวัน"))  # type: ignore[arg-type]
+
+    assert markdown_pages(source) == [f"ผู้รับจ้างต้องส่งงาน{in_markdown}"]
+    assert word_runs(source) == [("ผู้รับจ้างต้องส่งงาน", None, False, False), in_word]
+
+
+def strokes_over(source: bytes, line: int, x0: float, x1: float, *, slant: float = 0, off: float = 0, **pen: object) -> bytes:
+    """The PDF with a stroke along one of its lines, `slant` points lower at its end, `off` its letters' middle."""
+    y = TOP + line * LINE_HEIGHT - 5 + off
+    points = tuple((x0 + (x1 - x0) * share / 20, y + slant * share / 20) for share in range(21))
+    return marked(source, Stroke(points, **{"width": 14, **pen}))  # type: ignore[arg-type]
+
+
+def test_a_highlighter_stroke_drawn_by_hand_is_a_highlight() -> None:
+    source = strokes_over(pdf([CLAUSE]), 0, LEFT - 3, 400)
+
+    assert markdown_pages(source) == [f"=={CLAUSE}=="]
+
+
+def test_a_highlighter_dot_marks_the_letter_under_it() -> None:
+    [(x0, _, x1, _)] = word_box(pdf([CLAUSE]), "ภ")
+    dot = ((x0 + x1) / 2, TOP - 5)
+
+    for points in ((dot,), (dot, dot)):
+        assert markdown_pages(marked(pdf([CLAUSE]), Stroke(points, width=10))) == ["ผู้รับจ้างต้องส่งงาน==ภ==ายในเจ็ดวัน"]
+
+
+@pytest.mark.parametrize("turn", [0, 90])
+def test_the_corners_of_a_mark_can_come_in_either_order(turn: Turn) -> None:
+    # Row by row, as most programs write them, or in order round the box, as the PDF standard has them.
+    page = pdf([*[CLAUSE] * 3, Styled("รายงานประจำปี", x=300, y=500, turn=turn)])
+    source = marked(page, TextMark("highlight", "ประจำปี"))
+    with pymupdf.open(stream=source, filetype="pdf") as doc:
+        [annotation] = doc[0].annots()
+        points = [float(number) for number in doc.xref_get_key(annotation.xref, "QuadPoints")[1].strip("[]").split()]
+        round_the_box = [*points[0:4], *points[6:8], *points[4:6]]
+        doc.xref_set_key(annotation.xref, "QuadPoints", f"[{' '.join(map(str, round_the_box))}]")
+        in_order = doc.tobytes()
+
+    for each in (source, in_order):
+        assert markdown_pages(each)[0].endswith("รายงาน==ประจำปี==")
+
+
+def test_a_mark_the_page_holds_itself_shows_as_one_it_refers_to() -> None:
+    # A page's list of annotations can hold one written out in full, not only references to them.
+    source = marked(pdf([CLAUSE]), TextMark("highlight", "ภายในเจ็ดวัน"))
+    with pymupdf.open(stream=source, filetype="pdf") as doc:
+        [annotation] = doc[0].annots()
+        doc.xref_set_key(doc[0].xref, "Annots", f"[{doc.xref_object(annotation.xref, compressed=True)}]")
+        source = doc.tobytes()
+
+    assert markdown_pages(source) == ["ผู้รับจ้างต้องส่งงาน==ภายในเจ็ดวัน=="]
+
+
+def test_pen_strokes_shapes_and_hidden_marks_change_nothing() -> None:
+    plain = pdf([CLAUSE] * 12)
+    box = (LEFT, TOP - 20, 400, TOP + 8)
+
+    for source in (
+        strokes_over(plain, 0, LEFT, 400, highlighter=False),
+        highlighted(plain, box),  # a filled rectangle, in a highlighter's yellow
+        marked(plain, TextMark("highlight", CLAUSE, flags=HIDDEN)),
+        marked(plain, TextMark("strikeout", CLAUSE, flags=NO_VIEW)),
+        strokes_over(plain, 0, LEFT, 400, flags=HIDDEN),
+    ):
+        assert convert(source).output == convert(plain).output
+
+
+# Which characters it covers
+
+
+def test_a_vowel_or_tone_mark_goes_with_its_consonant() -> None:
+    # The box ends at the consonant's right edge, where the marks written on it have no width of their own.
+    for word, part, shown in (
+        ("วันที่ลงนาม", "ท", "วัน==ที่==ลงนาม"),
+        ("ผู้อื่นใด", "อ", "ผู้==อื่==นใด"),
+        ("การทำงาน", "ท", "การ==ทำ==งาน"),
+    ):
+        assert markdown_pages(marked(pdf([word]), TextMark("highlight", part))) == [shown]
+
+
+def test_a_mark_stays_on_its_words_where_the_text_before_it_is_repaired() -> None:
+    # A tone mark stored before its vowel, sara am in two characters, and a space before a tone mark.
+    broken = f"ท{MAI_EK}{SARA_II}ท{NIKHAHIT}{SARA_AA}การท {MAI_EK}อ"
+    source = marked(pdf([f"{broken}ส่งงานตามแผน"]), TextMark("highlight", "ส่งงาน"))
+
+    assert markdown_pages(source) == [f"ท{SARA_II}{MAI_EK}ท{SARA_AM}การท{MAI_EK}อ==ส่งงาน==ตามแผน"]
+
+
+def test_a_letter_repaired_from_several_characters_is_marked_whole() -> None:
+    # Sara am stored as two characters, the second highlighted; and a tone mark stored after a space.
+    for stored, part, shown in (
+        (f"งานท{NIKHAHIT}{SARA_AA}ได้", f"{SARA_AA}ได้", f"งาน==ท{SARA_AM}ได้=="),
+        (f"การท {MAI_EK}อ", "การท", f"==การท{MAI_EK}==อ"),
+    ):
+        assert markdown_pages(marked(pdf([stored]), TextMark("highlight", part))) == [shown]
+
+
+def test_spaces_at_the_ends_of_a_mark_are_left_out() -> None:
+    page = pdf(["The parties sign the contract in Bangkok"])
+    [(x0, y0, x1, y1)] = word_box(page, "sign the contract")
+
+    source = marked(page, TextMark("strikeout", ((x0 - 4, y0, x1 + 4, y1),)))
+
+    assert markdown_pages(source) == ["The parties ~~sign the contract~~ in Bangkok"]
+
+
+def test_a_mark_over_several_lines_shows_on_all_of_them() -> None:
+    lines = ["ผู้รับจ้างต้องส่งงานภายในเจ็ดวัน", "นับจากวันที่ลงนามในสัญญา and must ", "report every month"]
+    source = marked(pdf(lines), TextMark("highlight", "ภายในเจ็ดวันนับจากวันที่ลงนามในสัญญา and must report"))
+
+    assert markdown_pages(source) == [
+        "ผู้รับจ้างต้องส่งงาน==ภายในเจ็ดวันนับจากวันที่ลงนามในสัญญา and must report== every month"
+    ]
+
+
+def test_a_mark_across_two_paragraphs_shows_on_both_and_counts_as_one() -> None:
+    source = marked(pdf(["ย่อหน้าแรกของเอกสาร", "", "ย่อหน้าที่สองของเอกสาร"]), TextMark("underline", "ของเอกสารย่อหน้าที่สอง"))
+
+    result = convert(source)
+
+    assert page_texts(result.output.decode("utf-8")) == ["ย่อหน้าแรก<u>ของเอกสาร</u>\n\n<u>ย่อหน้าที่สอง</u>ของเอกสาร"]
+    assert [page.underlines for page in result.summary.pages] == [1]
+
+
+def test_marks_show_in_headings_and_list_items() -> None:
+    lines: list[Line] = [
+        Styled("ขอบเขตของงาน", size=24),
+        "",
+        "1. ส่งรายงานทุกเดือน",
+        "• ส่งแผนการดำเนินงาน",
+        "",
+        Styled("เงื่อนไขการจ่ายเงิน", bold=True),
+        "",
+        *[CLAUSE] * 3,
+    ]
+    source = marked(
+        pdf(lines),
+        TextMark("highlight", "ของงาน"),
+        TextMark("strikeout", "1. ส่งรายงาน"),
+        TextMark("underline", "• ส่งแผน"),
+        TextMark("highlight", "การจ่ายเงิน"),
+    )
+
+    [page] = markdown_pages(source)
+
+    assert page.split("\n\n")[:3] == [
+        "# ขอบเขต==ของงาน==",
+        "- ~~1. ส่งรายงาน~~ทุกเดือน\n- <u>ส่งแผน</u>การดำเนินงาน",
+        "## เงื่อนไข==การจ่ายเงิน==",
+    ]
+    assert [run for run in word_runs(source) if run[1:] != (None, False, False)] == [
+        ("ของงาน", "green", False, False),
+        ("1. ส่งรายงาน", None, False, True),
+        ("ส่งแผน", None, True, False),
+        ("การจ่ายเงิน", "green", False, False),
+    ]
+
+
+def test_a_mark_stays_on_its_words_after_a_tab_stop() -> None:
+    source = marked(pdf([Spaced(("วันที่เริ่มงาน", "1 มกราคม 2569"), gap=60)]), TextMark("highlight", "มกราคม"))
+
+    assert markdown_pages(source) == ["วันที่เริ่มงาน 1 ==มกราคม== 2569"]
+
+
+# Several marks
+
+
+def test_two_kinds_of_mark_on_the_same_text_both_show() -> None:
+    source = marked(pdf([CLAUSE]), TextMark("strikeout", "เจ็ดวัน"), TextMark("highlight", "เจ็ดวัน"), TextMark("underline", "เจ็ดวัน"))
+
+    assert markdown_pages(source) == ["ผู้รับจ้างต้องส่งงานภายใน<u>==~~เจ็ดวัน~~==</u>"]
+    assert word_runs(source)[1:] == [("เจ็ดวัน", "green", True, True)]
+
+
+def test_marks_that_overlap_in_part_still_nest_and_never_open_or_close_at_a_space() -> None:
+    page = pdf(["one two three four five"])
+
+    for first, second, shown in (
+        ("one two three", "two three four", "==one ~~two three~~== ~~four~~ five"),
+        ("two three four", "one two three", "~~one~~ ==~~two three~~ four== five"),
+        ("one two three four", "two", "==one ~~two~~ three four== five"),
+    ):
+        source = marked(page, TextMark("highlight", first), TextMark("strikeout", second))
+        assert markdown_pages(source) == [shown]
+
+
+def test_two_highlights_that_touch_are_marked_as_one_stretch() -> None:
+    source = marked(pdf([CLAUSE]), TextMark("highlight", "ส่งงาน"), TextMark("highlight", "ภายในเจ็ดวัน"))
+
+    result = convert(source)
+
+    assert page_texts(result.output.decode("utf-8")) == ["ผู้รับจ้างต้อง==ส่งงานภายในเจ็ดวัน=="]
+    assert [page.highlights for page in result.summary.pages] == [2]
+
+
+def test_an_underline_goes_round_a_strikeout_so_that_markdown_reads_both() -> None:
+    # Between a letter and the "<" of a tag, "~~" opens no strikethrough by CommonMark's rules.
+    source = marked(pdf([CLAUSE]), TextMark("strikeout", "ภายในเจ็ดวัน"), TextMark("underline", "เจ็ดวัน"))
+
+    assert markdown_pages(source) == ["ผู้รับจ้างต้องส่งงาน~~ภายใน~~<u>~~เจ็ดวัน~~</u>"]
+
+
+# Strokes that wander
+
+
+@pytest.mark.parametrize("slant", [-8, 8])
+def test_a_slanting_stroke_marks_the_line_it_was_drawn_over(slant: float) -> None:
+    source = strokes_over(pdf([CLAUSE] * 3), 1, LEFT - 2, LEFT + 230, slant=slant, off=-slant / 2)
+
+    assert markdown_pages(source) == [f"{CLAUSE}=={CLAUSE}=={CLAUSE}"]
+
+
+@pytest.mark.parametrize("off", [-7, 7])
+def test_a_stroke_that_grazes_the_next_line_does_not_mark_it(off: float) -> None:
+    # As wide as the lines are apart, and off the middle of the line it was drawn over.
+    source = strokes_over(pdf([CLAUSE] * 3), 1, LEFT - 2, LEFT + 230, off=off, width=22)
+
+    assert markdown_pages(source) == [f"{CLAUSE}=={CLAUSE}=={CLAUSE}"]
+
+
+# The summary
+
+
+def test_the_summary_counts_each_kind_with_its_pages_and_says_how_it_is_marked() -> None:
+    source = pdf([CLAUSE], [CLAUSE], [CLAUSE])
+    for page in (0, 1):
+        source = marked(source, TextMark("highlight", "ผู้รับจ้าง"), page=page)
+    source = marked(source, TextMark("highlight", "เจ็ดวัน"), TextMark("strikeout", "ภายใน"), page=1)
+    source = marked(source, TextMark("squiggly", "ส่งงาน"), page=2)
+
+    in_markdown = summary_of(convert(source))
+    in_word = read_docx(convert(source, to="docx").output).summary.text
+
+    assert (
+        "ข้อความที่มีผู้ทำเครื่องหมายไว้: ไฮไลต์ 3 จุด ในหน้า 1–2 (ครอบไว้ด้วย `==`), "
+        "ขีดเส้นใต้ 1 จุด ในหน้า 3 (ครอบไว้ด้วย `<u>`), ขีดฆ่า 1 จุด ในหน้า 2 (ครอบไว้ด้วย `~~`)" in in_markdown
+    )
+    assert (
+        "ข้อความที่มีผู้ทำเครื่องหมายไว้: ไฮไลต์ 3 จุด ในหน้า 1–2 (ไฮไลต์สีเขียว), "
+        "ขีดเส้นใต้ 1 จุด ในหน้า 3 (แสดงด้วยเส้นใต้), ขีดฆ่า 1 จุด ในหน้า 2 (แสดงด้วยเส้นขีดฆ่า)" in in_word
+    )
+    assert "ไม่ได้อยู่บนข้อความ" not in in_markdown
+
+
+def test_marks_over_no_text_are_reported_with_their_pages() -> None:
+    header, picture = Styled("รายงานประจำปี 2569", y=40), Picture("photo", 200, 120, y=300)
+    source = pdf([header, CLAUSE], [header, *[CLAUSE] * 9, picture], [header, "หน้าที่สามของเอกสารนี้"])
+    source = marked(source, TextMark("highlight", ((80, 320, 200, 340),)), page=1)
+    source = marked(source, TextMark("strikeout", "รายงานประจำปี"), page=2)  # page furniture, left out of the outputs
+
+    result = convert(source)
+
+    assert [(page.highlights, page.strikeouts, page.marks_over_no_text) for page in result.summary.pages] == [(0, 0, 0), (0, 0, 1), (0, 0, 1)]
+    assert "เครื่องหมายที่ไม่ได้อยู่บนข้อความใดในผลลัพธ์ 2 จุด ในหน้า 2–3 ควรตรวจกับต้นฉบับ" in summary_of(result)
+    assert "ข้อความที่มีผู้ทำเครื่องหมายไว้" not in summary_of(result)
+
+
+def test_a_mark_over_no_text_is_reported_though_it_touches_a_table() -> None:
+    grid = Grid((("งวดที่", "จำนวนเงิน"), ("1", "5,000 บาท")), widths=(100, 150), y=300)
+    source = pdf([*[CLAUSE] * 5, grid])  # the table ends 322 points across the page
+
+    result = convert(marked(source, TextMark("highlight", ((310, 290, 500, 310),))))
+
+    assert [page.marks_over_no_text for page in result.summary.pages] == [1]
+
+
+# Nothing else changes
+
+
+def without_markings(source: bytes) -> list[str]:
+    pages = markdown_pages(source)
+    for marking in ("==", "~~", "<u>", "</u>"):
+        pages = [page.replace(marking, "") for page in pages]
+    return pages
+
+
+def test_marks_never_change_the_text_or_how_the_page_is_read() -> None:
+    lines: list[Line] = [Styled("ขอบเขตของงาน", size=22), "", CLAUSE, CLAUSE, "", "1. ส่งรายงานทุกเดือน", CLAUSE, "", Spaced(("ผู้รับจ้าง", "บริษัท"), gap=90)]
+    page = pdf(lines)
+    everywhere = tuple((LEFT, TOP - 17 + line * LINE_HEIGHT, 430.0, TOP + 4 + line * LINE_HEIGHT) for line in range(len(lines)))
+
+    for kind in ("highlight", "underline", "strikeout"):
+        source = marked(page, TextMark(kind, everywhere), TextMark(kind, "ส่งงาน"))
+        assert markdown_pages(source) != markdown_pages(page)
+        assert without_markings(source) == markdown_pages(page)
+
+
+def test_a_mark_drawn_as_ruled_boxes_makes_no_table_of_the_text_under_it() -> None:
+    # Some programs draw a mark as plain boxes, side by side, as a table's cells lie.
+    page = pdf([CLAUSE] * 4)
+    boxes = tuple((x, TOP - 17 + line * LINE_HEIGHT, x + 110, TOP + 5 + line * LINE_HEIGHT) for line in range(4) for x in (LEFT, LEFT + 110))
+
+    source = drawn_as_boxes(marked(page, TextMark("highlight", boxes)), boxes)
+
+    assert without_markings(source) == markdown_pages(page)
+    assert markdown_pages(source)[0].startswith("==")
+
+
+def drawn_as_boxes(source: bytes, boxes: tuple[tuple[float, float, float, float], ...]) -> bytes:
+    """The PDF, whose first page's one mark is drawn as outlined boxes."""
+    with pymupdf.open(stream=source, filetype="pdf") as doc:
+        [annotation] = doc[0].annots()
+        height = doc[0].rect.height
+        paths = " ".join(f"{x0} {height - y1} {x1 - x0} {y1 - y0} re" for x0, y0, x1, y1 in boxes)
+        kind, appearance = doc.xref_get_key(annotation.xref, "AP/N")
+        assert kind == "xref"
+        doc.update_stream(int(appearance.split()[0]), f"0 0 0 RG {paths} S".encode("ascii"))
+        data: bytes = doc.tobytes()
+        return data
+
+
+def test_marks_in_tables_and_on_other_pages_than_text_pages_are_not_shown_nor_said_to_be_missing() -> None:
+    table = pdf([CLAUSE, "", Grid((("งวดที่", "จำนวนเงิน"), ("1", "5,000 บาท")), widths=(100, 150))])
+    scan = pdf(Scan([CLAUSE], dpi=50, overlay=[Styled("รับทราบ", y=600)]))
+
+    for source, marks, keep_images in (
+        (table, [TextMark("highlight", "จำนวนเงิน")], False),
+        (scan, [TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),)), TextMark("strikeout", "รับทราบ")], False),
+        (scan, [TextMark("highlight", ((LEFT, TOP - 20, 300, TOP + 5),)), TextMark("strikeout", "รับทราบ")], True),
+    ):
+        plain, with_marks = (
+            convert(each, ocr=FakeEngine([CLAUSE]), keep_images=keep_images) for each in (source, marked(source, *marks))
+        )
+        assert with_marks.output == plain.output
+        assert with_marks.summary == plain.summary
