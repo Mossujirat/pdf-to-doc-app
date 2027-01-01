@@ -555,3 +555,18 @@ def test_a_form_typed_in_for_several_people_keeps_its_title_and_labels(x: float,
     for page, person in zip(page_texts(result.output.decode("utf-8")), people):
         filled_in = [f"{label.text} {answer}" for label, answer in zip(labels, person)]
         assert page.split("\n\n") == [title.text, *filled_in, *BODIES]
+
+
+def test_a_header_read_in_boxes_of_two_heights_around_typed_text_is_as_tall_as_their_median() -> None:
+    # Found in the review of pull request #50: one box of it, taller for the marks stacked in it, does not
+    # make the header look set in larger type than on the pages where it lies at another height.
+    def header(y: float, number: str, size: float = FONT_SIZE) -> tuple[list[Line], Styled]:
+        typed = Styled(number, x=330, y=y)
+        return [Styled("สถาบันทุนวิจัยแห่งชาติ", y=y), typed, Styled("กรุงเทพ", x=420, y=y, size=size)], typed
+
+    headers = [header(50, STAMP), header(50, STAMP), header(50, STAMP), header(115, STAMP, size=22)]
+    pages = scans(
+        *([*read, body(number)] for number, (read, _) in enumerate(headers, 1)), overlays=[[typed] for _, typed in headers]
+    )
+
+    assert pages == BODIES[:4]

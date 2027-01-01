@@ -216,7 +216,7 @@ def _row(chars: list[_Char], marks: tuple[PlacedMark, ...]) -> Row:
         bold=all(char.bold for char in chars if not char.text.isspace()),
         marks=_stretches_on(text, placed, marks),
         stretches=tuple(_row(stretch, marks) for stretch in _set_apart(chars)),
-        upside_down=not chars[0].turn and _stands_on_its_head(chars[0]),
+        turn=chars[0].turn or (180 if _stands_on_its_head(chars[0]) else 0),
     )
 
 

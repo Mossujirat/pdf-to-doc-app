@@ -224,7 +224,7 @@ class Row:
     # The rows it was joined from, left to right, where there are any: on an OCR page, print and the text
     # typed on its line, each looked at on its own as page furniture (see `_Judged`).
     joined_from: tuple["Row", ...] = field(default=(), compare=False)
-    upside_down: bool = False  # text from the text layer that a reader turns the page round to read
+    turn: int = 0  # how far a reader turns the page as shown clockwise to read it, when it is from the text layer
 
     @property
     def box(self) -> Box:
@@ -705,7 +705,7 @@ def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
 
 
 def on_one_line(rows: Sequence[Row]) -> Row:
-    """The row that print and the text typed on its line make, given from left to right. It lies where its
+    """The row that print and the text typed on its line make, given in reading order. It lies where its
     print does, in the print's size, whatever the size and height the text was typed at."""
     if len(rows) == 1:
         return rows[0]
@@ -714,10 +714,13 @@ def on_one_line(rows: Sequence[Row]) -> Row:
     gaps = [after.x0 - before.x1 for before, after in zip(rows, rows[1:])]
     return replace(
         reduce(_joined, rows),
+        x0=min(row.x0 for row in rows),
+        x1=max(row.x1 for row in rows),
         y0=median(row.y0 for row in lies_as),
         y1=median(row.y1 for row in lies_as),
         size=size,
         in_columns=any(row.in_columns for row in rows) or any(gap > COLUMN_GAP * size for gap in gaps),
+        box_height=median(heights) if (heights := [row.box_height for row in lies_as if row.box_height]) else None,
     )
 
 

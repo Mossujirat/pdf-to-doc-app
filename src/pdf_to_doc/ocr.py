@@ -177,6 +177,9 @@ class TextBox:
     place: LinePlace | None = None
     # Where marked passages lie on the text. The converter finds them, and an engine leaves them out.
     marks: tuple[MarkedStretch, ...] = ()
+    # What is left of a box after text typed over it was cut out, from where that text ends: it starts no
+    # printed line. The converter cuts boxes, and an engine leaves this out too.
+    after_typed: bool = False
 
 
 class OcrEngine(Protocol):
@@ -984,15 +987,13 @@ class _LayerRow(TextBox):
     row: Row = field(kw_only=True)
     whole: Row = field(kw_only=True)  # the row as typed, of which `row` is a stretch, or all of it
     # It reads another way than the print: sideways, or upside down, as text typed upright does on a page
-    # that was turned round to be read, unless it was typed upside down too, to read with the print.
+    # that was turned to be read, unless it was typed turned too, to read with the print.
     another_way: bool = field(kw_only=True)
 
     @classmethod
     def of(cls, row: Row, on_image: Row, scale: float, whole: Row, turn: int) -> "_LayerRow":
         box = (on_image.x0 / scale, on_image.y0 / scale, on_image.x1 / scale, on_image.y1 / scale)
-        # A single upright character is twice as tall as wide too, but not twice as tall as its font.
-        sideways = on_image.y1 - on_image.y0 >= _TALL * max(on_image.x1 - on_image.x0, row.size)
-        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, another_way=sideways or row.upside_down != (turn == 180))
+        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, another_way=row.turn != turn)
 
 
 def _as_typed(rows: Sequence[_LayerRow]) -> list[list[_LayerRow]]:
@@ -1108,22 +1109,33 @@ def _joined(line: list[TextBox]) -> tuple[str, tuple[MarkedStretch, ...]]:
 
 def _line_with_marker_spaced(line: list[TextBox]) -> list[TextBox]:
     """The line with the space put back after a list marker that the engine read joined to the
-    word after it (see `with_marker_spaced`). A text-layer row's text is exact, and stays as it is."""
-    first = line[0]
-    if isinstance(first, _LayerRow):
+    word after it (see `with_marker_spaced`), where its print starts (see `_print_start`)."""
+    start = _print_start(line)
+    if start is None:
         return line
-    return [_with_text(first, with_marker_spaced(first.text)), *line[1:]]
+    return [*line[:start], _with_text(line[start], with_marker_spaced(line[start].text)), *line[start + 1 :]]
+
+
+def _print_start(line: list[TextBox]) -> int | None:
+    """Which box of the line its print starts with, text typed before it or not; None where it starts
+    with none, as what is left after typed text was cut from the start of a box may be anything. A
+    text-layer row's text is exact, and no marker is looked for in it."""
+    start = next((at for at, box in enumerate(line) if not isinstance(box, _LayerRow)), None)
+    return None if start is None or line[start].after_typed else start
 
 
 def _line_with_marker_found(line: list[TextBox], pixels: np.ndarray, size: float) -> list[TextBox]:
     """The line with a bullet put back where the engine boxed a list marker with the line but read
     no text for it, as its ink shows (see `markers.lost_marker`). A text-layer row's text is exact,
     a check box is no marker, and sideways text does not start at its box's left, so all three stay as
-    they are. `size` is the font size, in pixels."""
-    first = line[0]
-    if isinstance(first, _LayerRow | _SidewaysBox) or first.text in (TICKED, EMPTY) or not lost_marker(pixels, first.box, size):
+    they are (see `_print_start`). `size` is the font size, in pixels."""
+    start = _print_start(line)
+    if start is None:
         return line
-    return [_with_text(first, with_bullet(first.text)), *line[1:]]
+    first = line[start]
+    if isinstance(first, _SidewaysBox) or first.text in (TICKED, EMPTY) or not lost_marker(pixels, first.box, size):
+        return line
+    return [*line[:start], _with_text(first, with_bullet(first.text)), *line[start + 1 :]]
 
 
 def _with_text(box: TextBox, text: str) -> TextBox:
@@ -1169,7 +1181,12 @@ def _cut_around(box: TextBox, row: _LayerRow) -> list[TextBox]:
     # A word partly covered can start before the typed text, and is still set after it.
     first, last = _its_line(box)[0].under(row.box)
     middle = min(max((first + last) / 2, 0.0), 1.0)
-    return [_part_of(box, left, (0.0, 1.0) if left is before else (middle, 1.0)) for left in print_left]
+    return [
+        _part_of(box, left, (0.0, 1.0))
+        if left is before
+        else replace(_part_of(box, left, (middle, 1.0)), after_typed=True)
+        for left in print_left
+    ]
 
 
 def _part_of(box: TextBox, left: PrintLeft, within: tuple[float, float]) -> TextBox:
@@ -1199,19 +1216,44 @@ def _part_of(box: TextBox, left: PrintLeft, within: tuple[float, float]) -> Text
 def _lines_with_typed(part: tuple[TextBox, ...]) -> list[list[TextBox]]:
     """The printed lines of a part of the page, as the engine read them, each with the text typed on it
     among its words or beside them, from left to right, whatever its size and however far along the line
-    it lies. Typed text on no printed line, or that reads another way than the print, is in none of them."""
+    it lies. Typed text on no printed line, or that reads another way than the print, is in none of them;
+    nor is text beside print that runs up or down the page, as tall as several lines."""
     printed = printed_lines(tuple(_read_by_engine(part)))
     lines = [list(line) for line in printed]
     for stretches in _as_typed([box for box in part if isinstance(box, _LayerRow) and not box.another_way]):
         near = [
-            (abs(_centre(row) - _centre(line[0])), number)
+            (abs(_centre(row) - _centre(box)), number)
             for number, line in enumerate(printed)
+            for box in line
+            if not isinstance(box, _SidewaysBox) and _height(box) < _TALL * _width(box)
             for row in stretches
-            if on_the_line_of(line, row)
+            if on_the_line_of([box], row)
         ]
         if near:
             lines[min(near)[1]] += stretches
-    return [sorted(line, key=lambda box: box.box[0]) for line in lines]
+    return [_from_left_to_right(line) for line in lines]
+
+
+def _from_left_to_right(line: list[TextBox]) -> list[TextBox]:
+    """The boxes of a printed line from left to right; but text typed there in lines one under the other,
+    as an address beside its label, from the top line down."""
+    stacks: list[list[TextBox]] = []
+    for box in sorted(line, key=lambda box: box.box[0]):
+        if stacks and any(_one_under_the_other(box, other) for other in stacks[-1]):
+            stacks[-1].append(box)
+        else:
+            stacks.append([box])
+    in_lines = [[stack] if len(stack) == 1 else printed_lines(tuple(stack)) for stack in stacks]
+    return [box for typed_lines in in_lines for typed_line in typed_lines for box in typed_line]
+
+
+def _one_under_the_other(box: TextBox, other: TextBox) -> bool:
+    """Whether both are typed, on two baselines, over about the same stretch of the page's width: half of
+    the narrower one or more."""
+    if not (isinstance(box, _LayerRow) and isinstance(other, _LayerRow)) or on_one_baseline(box, other):
+        return False
+    shared = min(box.box[2], other.box[2]) - max(box.box[0], other.box[0])
+    return shared >= min(_width(box), _width(other)) / 2
 
 
 def _read_by_engine(boxes: Sequence[TextBox]) -> list[TextBox]:

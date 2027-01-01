@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import pymupdf
 import pytest
-from fake_ocr import Askew, FakeEngine, FakePictures, UpsideDown, passage_box, scanned_askew
+from fake_ocr import Askew, FakeEngine, FakePictures, Sideways, UpsideDown, passage_box, scanned_askew
 from fake_ocr import Line as ReadLine
 from generate import SYNTHETIC, scanned
 from markdown_reader import page_texts
@@ -394,3 +394,54 @@ def test_a_numbered_item_with_text_typed_far_along_its_line_stays_a_list_item() 
     markdown = convert(source, ocr=FakeEngine([item, remark, *UNDER])).output.decode("utf-8")
 
     assert f"- {item.text} {remark.text}\n" in markdown
+
+
+# Found in the review of pull request #50
+
+
+@pytest.mark.parametrize("lower_starts", [229, 230, 231])
+def test_an_answer_typed_in_two_lines_beside_one_label_is_read_from_the_top_line_down(lower_starts: float) -> None:
+    label = Styled("ที่อยู่ผู้รับทุน", y=200)
+    answer = [Styled("อาคารวิจัย ชั้น 5", x=230, y=192, size=10), Styled("ถนนพหลโยธิน ปทุมธานี", x=lower_starts, y=204, size=10)]
+
+    page = page_read([label, *UNDER], answer, [label, *UNDER])
+
+    assert page.split("\n\n")[0] == f"{label.text} {answer[0].text} {answer[1].text}"
+
+
+def test_typed_text_joins_no_print_that_runs_up_the_page_beside_it() -> None:
+    # A label up the margin, as tall as several lines, its middle level with one of them.
+    margin = Styled("ฉบับสำเนาสำหรับผู้รับทุน", x=40, y=296, turn=90)
+    label = Styled(LABEL, y=205)
+    typed = [Styled("แก้แล้ว", x=250, y=150), Styled("สมชาย ใจดี", x=250, y=205), Styled("ตรวจแล้ว", x=250, y=255)]
+    clauses = [Styled(clause, y=400 + 60 * number) for number, clause in enumerate(CLAUSES)]
+
+    page = page_read([margin, label, *clauses], typed, [margin, label, *clauses])
+
+    blocks = page.split("\n\n")
+    assert "แก้แล้ว" in blocks
+    assert "ตรวจแล้ว" in blocks
+    assert any(f"{LABEL} สมชาย ใจดี" in block for block in blocks)
+
+
+@pytest.mark.parametrize(("printed", "read"), [("-ขอบเขตของงาน", "- ขอบเขตของงาน"), ("(1)ขอบเขตของงาน", "(1) ขอบเขตของงาน")])
+def test_a_list_marker_is_spaced_from_its_word_though_text_is_typed_before_it(printed: str, read: str) -> None:
+    item = Styled(printed, x=120, y=TOP)
+    typed = Styled("ตรวจแล้ว", x=36, y=TOP, size=12)
+
+    assert page_read([item, *UNDER], [typed], [item, *UNDER]).split("\n\n")[0] == f"{typed.text} {read}"
+
+
+@pytest.mark.parametrize(("rotate", "joins"), [(90, True), (270, False)])
+def test_text_typed_on_a_sideways_page_joins_a_line_only_when_it_reads_the_same_way(rotate: int, joins: bool) -> None:
+    lines = [Styled(LABEL, y=200), *UNDER]
+    doc = pymupdf.open(stream=pdf(Scan(lines, dpi=50, sideways=90)), filetype="pdf")
+    # Up the page as shown from 250 points along the label's line, or down it to there.
+    along = doc[0].rect.height - 250
+    at = (200, along) if rotate == 90 else (190, along - 110)
+    doc[0].insert_text(at, "Somchai Jaidee", fontsize=16, fontname="helv", rotate=rotate)
+
+    [page] = page_texts(convert(doc.tobytes(), ocr=FakeEngine(Sideways(lines, 90))).output.decode("utf-8"))
+
+    assert "Somchai Jaidee" in page
+    assert (f"{LABEL} Somchai Jaidee" in page) == joins

@@ -94,3 +94,16 @@ Left as they are, each found on made-up forms:
 - **Several texts typed on one baseline are looked at as one,** however far apart. A stamp beside a typed number that differs stays with the number, as it did before this work, and "หน้า 1 เอกสารปกปิด" stays too. Told apart, a label typed on every page would go from beside the value typed after it.
 
 On the final code, on Windows: mypy, the fast tests, 57 tests with real PaddleOCR and the slow test passed, and the samples, the corpus and the 300 forms came out as listed under "Checked". The checks in the Linux image are left to CI. The readings and outputs of the local samples were deleted.
+
+**2027-01-01, after the reviews of pull request #50**
+
+Five faults were found, each fixed with a test. The first three were new with this work, and seen on made-up forms before they were fixed:
+- **An answer typed in two lines beside one label,** as an address, came out with its lines the wrong way round where the lower one starts further left. It is now read from the top line down.
+- **Typed text joined print that runs up the page beside it,** such as a label in the margin, though it lay on other lines. Such print now takes no typed text.
+- **A list marker after typed text was not looked for,** as in "ตรวจแล้ว (1)ขอบเขตของงาน". It is now, where the print starts; but not in what is left of a box that typed text was cut out of.
+- **On a sideways page,** text typed to be read the other way round from the print joined it. A text-layer row now says how far a reader turns the page to read it (`Row.turn`, in place of `Row.upside_down`), which also replaces the test on a row's shape.
+- **A printed line with typed text between its words** took the height of its tallest box as its own, so a header could stay at another height. It takes the median.
+
+Split off, as ticket 65: the same answer typed near the edge of two pages, beside labels that differ, is taken for a stamp and lost. This follows from the third row of the table above, and the old code mostly lost it too.
+
+The local samples were not converted again.
