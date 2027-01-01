@@ -1613,6 +1613,61 @@ MARKED_DOCUMENTS = (
     ),
 )
 
+# A form filled in by typing over its scan: answers beside their labels, each on its line; a remark over a
+# clause, low enough to touch it; and a remark in a table's cell that touches the amount in the cell under it.
+FILLED_FORM_TABLE = Grid(rows=(("งวดที่", "จำนวนเงิน"), ("1", ""), ("2", "50,000")), widths=(150, 200))
+FILLED_FORM: list[Line] = [
+    Styled("แบบขอรับทุนวิจัย", y=100),
+    Styled("ชื่อผู้รับทุน", y=140),
+    Styled("ตำแหน่ง", x=250, y=140),
+    Styled("หน่วยงาน", y=170),
+    Styled("วันที่", x=330, y=170),
+    Styled("งบประมาณ", y=200),
+    Styled("บาท", x=226, y=200),
+    Styled("ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน", y=260),
+    "",
+    FILLED_FORM_TABLE,
+]
+
+
+def typed_in_form() -> list[Line]:
+    """What someone typed over the form, a blank's first letter about a space's width after its label."""
+    low = laid_out_grid(FILLED_FORM_TABLE, 304).cells[3].rect
+    return [
+        Styled("สมชาย ใจดี", x=148, y=140),
+        Styled("นักวิจัย", x=306, y=140),
+        Styled("คณะวิทยาศาสตร์", x=141, y=170, size=14),
+        Styled("5 มกราคม 2570", x=366, y=170, size=14),
+        Styled("250,000", x=158, y=200),
+        Styled("ขอขยายเวลา", x=300, y=242, size=14),
+        Styled("รอยืนยัน", x=low.x0 + 4, y=low.y1),
+    ]
+
+
+TYPED_OVER_DOCUMENTS = (
+    SyntheticDocument(
+        name="filled-form-scans",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=scanned(FILLED_FORM, overlay=typed_in_form(), seed=22),
+                reference=(
+                    "แบบขอรับทุนวิจัย\n\n"
+                    "ชื่อผู้รับทุน สมชาย ใจดี ตำแหน่ง นักวิจัย\n\n"
+                    "หน่วยงาน คณะวิทยาศาสตร์ วันที่ 5 มกราคม 2570\n\n"
+                    "งบประมาณ 250,000 บาท\n\n"
+                    "ขอขยายเวลา\n\n"
+                    "ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน\n\n"
+                    "| งวดที่ | จำนวนเงิน |\n"
+                    "| --- | --- |\n"
+                    "| 1 | รอยืนยัน |\n"
+                    "| 2 | 50,000 |"
+                ),
+            ),
+        ),
+    ),
+)
+
 ALL_DOCUMENTS = (
     DOCUMENTS
     + SCANNED_DOCUMENTS
@@ -1629,6 +1684,7 @@ ALL_DOCUMENTS = (
     + FURNITURE_DOCUMENTS
     + LIST_MARKER_DOCUMENTS
     + MARKED_DOCUMENTS
+    + TYPED_OVER_DOCUMENTS
 )
 
 

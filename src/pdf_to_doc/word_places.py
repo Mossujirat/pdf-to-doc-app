@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import accumulate, pairwise
 from math import dist
 
+from pdf_to_doc.layout import Box
 from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point, Upright, covers, stretches_on
 from pdf_to_doc.model import Span
 from pdf_to_doc.thai import INVISIBLE, SARA_AM, is_thai_mark
@@ -38,6 +39,11 @@ _WIDTHS = {
     for char in chars
 }
 _USUAL_WIDTH = 0.6
+# A detector draws a box about this many times as tall as the font size. Marks
+# above and below the letters make a box taller: on real scans, one line in five
+# was a fifth taller than the page's usual line, in the same font. So box heights
+# cannot tell font sizes apart, and every line of a page gets the same size.
+BOX_HEIGHT_PER_FONT_SIZE = 1.5
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,28 @@ class LinePlace:
     start: Point
     end: Point
     middles: tuple[float, ...]  # how far along it the middle of each character lies, from 0 to 1
+
+    @property
+    def lies_across(self) -> bool:
+        """Whether it runs across the page or image, and not down or up it."""
+        (x0, y0), (x1, y1) = self.start, self.end
+        return abs(x1 - x0) >= abs(y1 - y0)
+
+    def under(self, box: Box) -> tuple[float, float]:
+        """From how far along it to how far along it the box lies; outside 0 to 1 is before or past its ends."""
+        axis = 0 if self.lies_across else 1
+        start, length = self.start[axis], self.end[axis] - self.start[axis]
+        first, last = sorted((edge - start) / length for edge in (box[axis], box[axis + 2]))
+        return first, last
+
+    def letters(self, stretch: Span, size: float) -> tuple[float, float]:
+        """From how far along it to how far along it the letters of a stretch of its characters reach, the font
+        `size` a share of its length: half a usual letter past the middles of the first and the last, and not
+        over their neighbours, though the space beside them is wide."""
+        first, last = stretch
+        half = _USUAL_WIDTH / 2 * size
+        start = max(self.edge(first), self.middles[first] - half)
+        return start, max(start, min(self.edge(last), self.middles[last - 1] + half))
 
     def moved(self, to: Callable[[Point], Point]) -> "LinePlace":
         """The place once each point of the page or image it is on lies where `to` says."""
@@ -104,7 +132,7 @@ def marked_words(
         shapes = mark.shapes_over(*around)
         if not shapes:
             continue
-        words = words or [(span, _uprights(place, span, height)) for span in _words(text)]
+        words = words or [(span, _uprights(place, span, height)) for span in word_spans(text)]
         spans = [
             span
             for span, uprights in words
@@ -114,7 +142,7 @@ def marked_words(
     return tuple(stretches)
 
 
-def _words(text: str) -> Iterator[Span]:
+def word_spans(text: str) -> Iterator[Span]:
     """Where each word of the text stands, spaces left out."""
     return ((start, end) for start, end in pairwise([*word_starts(text), len(text)]) if text[start:end].strip())
 

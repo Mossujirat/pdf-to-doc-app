@@ -215,7 +215,22 @@ def _row(chars: list[_Char], marks: tuple[PlacedMark, ...]) -> Row:
         size=round(max(char.size for char in chars), 1),
         bold=all(char.bold for char in chars if not char.text.isspace()),
         marks=_stretches_on(text, placed, marks),
+        stretches=tuple(_row(stretch, marks) for stretch in _set_apart(chars)),
     )
+
+
+def _set_apart(chars: list[_Char]) -> list[list[_Char]]:
+    """The characters of a printed line in the stretches that wide spaces set apart, without the spaces at
+    their ends; none when the line has no such spaces, within it or at its ends."""
+    stretches: list[tuple[int, int]] = []  # the first character of each, and the one after its last
+    for number, char in enumerate(chars):
+        if char.text.isspace():
+            continue
+        if stretches and char.box[0] - chars[stretches[-1][1] - 1].box[2] <= _COLUMN_GAP * char.size:
+            stretches[-1] = (stretches[-1][0], number + 1)
+        else:
+            stretches.append((number, number + 1))
+    return [] if stretches == [(0, len(chars))] else [chars[first:end] for first, end in stretches]
 
 
 def _stretches_on(text: str, placed: list[_Char | None], marks: tuple[PlacedMark, ...]) -> tuple[MarkedStretch, ...]:

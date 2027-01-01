@@ -8,6 +8,7 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from os.path import commonprefix
 from statistics import median
 from typing import Literal, NamedTuple, Protocol
@@ -17,7 +18,7 @@ import numpy as np
 import pymupdf
 
 from pdf_to_doc.check_boxes import EMPTY, TICKED, CheckBox, check_boxes
-from pdf_to_doc.columns import printed_lines, reading_parts
+from pdf_to_doc.columns import on_the_line_of, printed_lines, reading_parts
 from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, across_a_lost_rule, ruled_tables, through, through_a_rule
 from pdf_to_doc.layout import (
@@ -47,8 +48,9 @@ from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, a_picture, ink_marks, ring_in_colour
 from pdf_to_doc.row_labels import with_row_labels
 from pdf_to_doc.thai import UPPER_MARK
+from pdf_to_doc.typed_text import Covered, PrintLeft, covered, on_the_line
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece
-from pdf_to_doc.word_places import LinePlace, estimated_place, marked_words
+from pdf_to_doc.word_places import BOX_HEIGHT_PER_FONT_SIZE, LinePlace, estimated_place, marked_words
 from pdf_to_doc.words import unknown_words, word_starts
 
 Language = Literal["th", "en"]
@@ -62,11 +64,6 @@ DPI = 300
 # in pixels, every line of such pages was read; 1.0 still lost lines, and 2.0 lost them
 # again on pages with tables.
 _SOFTENING = 1.5
-# A detector draws a box about this many times as tall as the font size. Marks
-# above and below the letters make a box taller: on real scans, one line in five
-# was a fifth taller than the page's usual line, in the same font. So box heights
-# cannot tell font sizes apart, and every line of a page gets the same size.
-_BOX_HEIGHT_PER_FONT_SIZE = 1.5
 # A detector's box also reaches about this share of the font size past each end of its text:
 # PaddleOCR's boxes in the synthetic scans' table cells reached 3 to 7 points past text 16 points tall.
 _BOX_PADDING = 0.3
@@ -129,6 +126,11 @@ _SAME_TEXT = 0.5
 # under which a box's text is uncertain (`uncertain.LOW_CONFIDENCE`), so that it is marked.
 _SURE_CHECK_BOX = 1.0
 _UNSURE_CHECK_BOX = LOW_CONFIDENCE / 2
+# How sure print is that may hold text typed over it: unsure, likewise.
+_UNSURE_PRINT = LOW_CONFIDENCE / 2
+# How alike, as `difflib` tells it, what the engine read under a text-layer row and the row are, when that is
+# a reading of the row, whose font may report many letters wrongly, and not print that it was typed over.
+_A_READING_OF_IT = 0.6
 # The engine's reading of a check box: a box of text lying this share or more on a check box. When
 # it reads a tick, as PaddleOCR read some as "V" or "√", it gives way to the check box; when it
 # reads a digit or a letter, the square is a box a character is written in, and no check box.
@@ -474,12 +476,12 @@ def _ocr_page(
 ) -> PageRows:
     """The page's rows, in PDF points: the text layer's rows, and what the engine read elsewhere.
 
-    Text over a scan, such as a stamped header or a note, is taken from the text
-    layer, which holds it exactly, and the engine's boxes that cover it are
-    dropped; unless the engine's reading of a row holds fewer words outside the
-    word list, as when the row's font reports some letters wrongly. Each row the engine read gets the geometry of a text-layer row: the
-    page's font size, estimated from the usual box height, and a height in
-    proportion to it.
+    Typed text over a scan, and a header stamped there, is taken from the text layer, which
+    holds it exactly. What the engine read under it is dropped, while the print beside it stays
+    (see `_without_typed`); unless the engine's reading of a row holds fewer words outside the
+    word list, as when the row's font reports some letters wrongly. Each row the engine read gets
+    the geometry of a text-layer row: the page's font size, estimated from the usual box height,
+    and a height in proportion to it.
 
     On an image turned to read a sideways page, the rows lie on the page turned the
     same way. The text layer was written on the page as shown: its rows are compared
@@ -515,9 +517,10 @@ def _ocr_page(
     """
     width, height = (text_layer.height, text_layer.width) if image.turn % 180 else (text_layer.width, text_layer.height)
     scale = width / image.width
-    # Each text-layer row, and where it lies on the image.
-    layer = [(row, _turned_row(row, image.turn, text_layer)) for row in text_layer.rows]
-    on_image = [row for _, row in layer]
+    # Where each text-layer row lies on the image; and each stretch of them, which typed text is taken by.
+    on_image = [_turned_row(row, image.turn, text_layer) for row in text_layer.rows]
+    stretches = [stretch for row in text_layer.rows for stretch in row.stretches or (row,)]
+    typed = [_LayerRow.of(row, _turned_row(row, image.turn, text_layer), scale) for row in stretches]
 
     def on_the_page(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage]]:
         """Each picture big enough to be one, and where it lies on the page."""
@@ -526,14 +529,12 @@ def _ocr_page(
 
     def laid_out(boxes: tuple[TextBox, ...]) -> _LaidOut:
         """The page's rows and tables, set out from what the engine read, and the font size they take."""
-        kept = [(row, on_image) for row, on_image in layer if not _reads_better(boxes, on_image, scale)]
-        read = tuple(box for box in boxes if not any(_overlaps(box, on_image, scale) for _, on_image in kept))
-        texts = [box for box in read if box.text.strip()]
+        layer_rows = [row for row in typed if not _reads_better(boxes, row)]
+        texts, among_print = _without_typed([box for box in boxes if box.text.strip()], layer_rows, stood_for)
         unit = median(map(_line_height, texts)) if texts else 0.0
         texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
         texts = [_with_marks(box, image, scale, text_layer.marks) for box in texts]
-        layer_rows = [_LayerRow.of(row, on_image, scale) for row, on_image in kept]
-        reach = _THROUGH_A_RULE * unit / _BOX_HEIGHT_PER_FONT_SIZE
+        reach = _THROUGH_A_RULE * unit / BOX_HEIGHT_PER_FONT_SIZE
         pixels = _pixels(image)
         rules = ruled_tables(pixels, unit, [box.box for box in [*texts, *layer_rows]], reach) if texts else Rules(pixels[..., 0])
         in_cells, outside = _in_cells([*texts, *layer_rows], rules.grids)
@@ -563,12 +564,12 @@ def _ocr_page(
             if taken:
                 x0, top, x1, bottom = part_rules.box
                 incomplete_areas.append((x0, top, x1, max(bottom, *(box.box[3] for box in taken))))
-        size = unit / _BOX_HEIGHT_PER_FONT_SIZE
+        size = unit / BOX_HEIGHT_PER_FONT_SIZE
         grids, in_cells, outside = with_row_labels(whole, in_cells, outside, size, incomplete_areas)
         filled = filled_cells(grids, lambda cell: bool(in_cells.get(cell)), rules.straight)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
-            return [_line_with_marker_found(line, pixels, unit / _BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
+            return [_line_with_marker_found(line, pixels, unit / BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
 
         lines_by_table = [with_markers(_lines_down(boxes)) for boxes in incomplete if boxes]
         # Sideways text that only a turned reading found is set among the rows once they are told, so
@@ -577,7 +578,7 @@ def _ocr_page(
         outside = _without(outside, missed)
         read = tuple(box for box in outside if not isinstance(box, _LayerRow))
         parts = _reading_parts(read, tuple(box for box in outside if isinstance(box, _LayerRow)))
-        lines_by_part = [with_markers(printed_lines(tuple(box for box in part if not isinstance(box, _LayerRow)))) for part in parts]
+        lines_by_part = [with_markers(_lines_with_typed(part, among_print)) for part in parts]
         lines = [line for part_lines in lines_by_part for line in part_lines]
         lines_in_cells = {cell: _lines_in_cell(boxes_in_cell) for cell, boxes_in_cell in in_cells.items()}
         # A row label can be an item of a list, as a line of the page can.
@@ -594,15 +595,16 @@ def _ocr_page(
             if not all(isinstance(box, _LayerRow) for box in line)
         ]
         table_lines = [line for table in lines_by_table for line in table if not all(isinstance(box, _LayerRow) for box in line)]
-        line_heights = [median(map(_line_height, line)) for line in [*lines, *cell_lines, *table_lines]]
-        size = median(line_heights) * scale / _BOX_HEIGHT_PER_FONT_SIZE if line_heights else 0.0
+        line_heights = [median(map(_line_height, _read_by_engine(line))) for line in lines]
+        line_heights += [median(map(_line_height, line)) for line in [*cell_lines, *table_lines]]
+        size = median(line_heights) * scale / BOX_HEIGHT_PER_FONT_SIZE if line_heights else 0.0
         tables = tuple(_table(grid, lines_in_cells, filled, scale, size) for grid in grids)
         incomplete_tables = tuple(_incomplete_table(table, scale, size) for table in lines_by_table)
         rows: list[Row] = []
         for number, (part, part_lines) in enumerate(zip(parts, lines_by_part)):
             part_rows = [
                 _placed(box.row, width / text_layer.width, height / text_layer.height)
-                for box in part
+                for box in _without(part, [box for line in part_lines for box in line])
                 if isinstance(box, _LayerRow)
             ]
             part_rows += [_row(line, scale, size) for line in part_lines]
@@ -619,14 +621,14 @@ def _ocr_page(
 
     scan_pictures = on_the_page(found)
     placed = [on_page for _, on_page in scan_pictures]
-    held = [
+    stood_for = [  # the pictures that a placeholder will stand for
         picture.box
         for picture, on_page in scan_pictures
         if stands_in(on_page, _sure_rows_over(picture.box, boxes, on_image, scale))
     ]
     # Junk goes first, so that it never stands in for a text-layer row typed over the picture; and only
     # from a picture that a placeholder will stand for, not one found behind the text.
-    without_junk = _without_junk(boxes, held)
+    without_junk = _without_junk(boxes, stood_for)
     laid = laid_out(without_junk)
     # Ink is judged beside the rows page layout joins, and the rows in tables' cells, each on its own.
     signing_rows = (*join_on_baselines(laid.rows), *laid.in_tables) if find_ink else ()
@@ -634,7 +636,7 @@ def _ocr_page(
     if any(SIGNATURE_LINE.search(row.text) for row in signing_rows):
         inked = [
             (found_as, replace(on_page, signing_ink=True))
-            for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, held))
+            for found_as, on_page in on_the_page(_ink(image, boxes, laid.size, scale, stood_for))
             if _signs_a_row(found_as, on_page, signing_rows)
         ]
         placed += [on_page for _, on_page in inked]
@@ -670,9 +672,7 @@ def _with_marks(box: TextBox, image: PageImage, scale: float, marks: tuple[Place
         x, y = turned_point(point, (360 - image.turn) % 360, image.width, image.height)
         return x * scale, y * scale
 
-    place = box.place or _estimated_place(box)
-    (x0, y0), (x1, y1) = place.start, place.end
-    height = _height(box) if abs(x1 - x0) >= abs(y1 - y0) else _width(box)
+    place, height = _its_line(box)
     return replace(box, marks=marked_words(box.text, place.moved(shown), height * scale, marks))
 
 
@@ -1024,7 +1024,7 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
         size=size,
         in_columns=any(gap > COLUMN_GAP * size for gap in gaps),
         pieces=_pieces(line),
-        box_height=median(map(_line_height, line)) * scale,
+        box_height=median(map(_line_height, _read_by_engine(line) or line)) * scale,
         marks=marks,
     )
 
@@ -1076,15 +1076,109 @@ def _with_text(box: TextBox, text: str) -> TextBox:
     return replace(box, text=text, marks=marks)
 
 
-def _reads_better(boxes: tuple[TextBox, ...], row: Row, scale: float) -> bool:
-    """Whether the engine's reading of the row's place holds fewer words outside the word list."""
-    covering = [box.text for box in boxes if _overlaps(box, row, scale)]
-    return bool(covering) and unknown_words(" ".join(covering)) < unknown_words(row.text)
+def _reads_better(boxes: tuple[TextBox, ...], row: _LayerRow) -> bool:
+    """Whether the engine's reading of the row, what it read under it, holds fewer words outside the word
+    list. What reads unlike the row is no reading of it, but the print that someone typed over."""
+    under = [box.text[slice(*_covered(box, row).under)] for box in boxes if _on_its_line(box, row)]
+    reading = " ".join(text for text in under if text)
+    alike = SequenceMatcher(None, "".join(reading.split()), "".join(row.text.split()), autojunk=False).ratio()
+    return alike >= _A_READING_OF_IT and unknown_words(reading) < unknown_words(row.text)
 
 
-def _overlaps(box: TextBox, row: Row, scale: float) -> bool:
-    left, top, right, bottom = (edge * scale for edge in box.box)
-    return top < row.y1 and row.y0 < bottom and left < row.x1 and row.x0 < right
+def _without_typed(
+    boxes: list[TextBox], rows: list[_LayerRow], pictures: list[Box]
+) -> tuple[list[TextBox], list[_LayerRow]]:
+    """The boxes without what the engine read of the text-layer rows typed over the image, which the text
+    layer holds exactly, and of the print that they cover; and the rows that were taken out of a
+    printed line, and so lie on it. A box that holds both is cut: the print before and after the
+    typed text stays. Where it cannot be told which characters are whose, they stay with the print, as
+    text given twice is better than text lost, and the print beside them is uncertain. In one of the
+    `pictures`, such letters may be junk read in its ink, as in initials: they make no line with the
+    typed text, so that page layout can still tell them for junk."""
+    among_print = []
+    for row in rows:
+        left: list[TextBox] = []
+        for box in boxes:
+            pieces = _cut_around(box, row) if _on_its_line(box, row) else [box]
+            left += pieces
+            cut = not any(piece is box for piece in pieces)
+            if cut and any(piece.confidence >= LOW_CONFIDENCE or not any(_centred_in(piece, area) for area in pictures) for piece in pieces):
+                among_print.append(row)
+        boxes = left
+    return boxes, among_print
+
+
+def _cut_around(box: TextBox, row: _LayerRow) -> list[TextBox]:
+    """The print in the box before and after the row typed on its line, or the box as it is when the
+    row takes nothing of it and lies at one of its ends."""
+    before, under, after = _covered(box, row)
+    print_left = [left for left in (before, after) if left.stretch[0] < left.stretch[1]]
+    if under[0] == under[1] and len(print_left) == 1 and print_left[0].sure:
+        return [box]
+    # A word partly covered can start before the typed text, and is still set after it.
+    first, last = _its_line(box)[0].under(row.box)
+    middle = min(max((first + last) / 2, 0.0), 1.0)
+    return [_part_of(box, left, (0.0, 1.0) if left is before else (middle, 1.0)) for left in print_left]
+
+
+def _part_of(box: TextBox, left: PrintLeft, within: tuple[float, float]) -> TextBox:
+    """The box of a stretch of its text, kept `within` two shares of its line's length; unsure when the
+    stretch may not all be print."""
+    place, height = _its_line(box)
+    first, last = place.letters(left.stretch, height / BOX_HEIGHT_PER_FONT_SIZE / math.dist(place.start, place.end))
+    first, last = first if left.stretch[0] else 0.0, last if left.stretch[1] < len(box.text) else 1.0
+    first = max(first, within[0])
+    last = min(max(first, last), within[1])
+    x0, y0, x1, y1 = box.box
+    if place.lies_across:
+        x0, x1 = x0 + first * (x1 - x0), x0 + last * (x1 - x0)
+    elif place.end[1] < place.start[1]:  # read up the page
+        y0, y1 = y1 - last * (y1 - y0), y1 - first * (y1 - y0)
+    else:
+        y0, y1 = y0 + first * (y1 - y0), y0 + last * (y1 - y0)
+    return replace(
+        box,
+        text=box.text[slice(*left.stretch)],
+        box=(x0, y0, x1, y1),
+        confidence=box.confidence if left.sure else min(box.confidence, _UNSURE_PRINT),
+        place=place.part(*left.stretch),
+    )
+
+
+def _lines_with_typed(part: tuple[TextBox, ...], among_print: list[_LayerRow]) -> list[list[TextBox]]:
+    """The printed lines of a part of the page, as the engine read them, each with the text typed between
+    its words, or beside them where the engine read the two as one. Any other text-layer row is a row of
+    its own, which page layout joins to what it shares a baseline with."""
+    lines = printed_lines(tuple(_read_by_engine(part)))
+    for row in (box for box in part if isinstance(box, _LayerRow) and not _tall((box,))):
+        for line in lines:
+            between = line[0].box[0] < row.box[0] < line[-1].box[0]
+            if on_the_line_of(line, row) and (between or any(row is other for other in among_print)):
+                line.append(row)
+                line.sort(key=lambda box: box.box[0])
+                break
+    return lines
+
+
+def _read_by_engine(boxes: Sequence[TextBox]) -> list[TextBox]:
+    """The boxes that the engine read, without the text-layer rows set among them."""
+    return [box for box in boxes if not isinstance(box, _LayerRow)]
+
+
+def _covered(box: TextBox, row: _LayerRow) -> Covered:
+    """What the row, typed on the box's line, covers of its text."""
+    return covered(box.text, *_its_line(box), row.text, row.box)
+
+
+def _on_its_line(box: TextBox, row: _LayerRow) -> bool:
+    """Whether the row is typed on the box's line, and not only over its edge."""
+    return bool(box.text.strip()) and on_the_line(*_its_line(box), row.box)
+
+
+def _its_line(box: TextBox) -> tuple[LinePlace, float]:
+    """Where the box's characters lie, and how tall the box is across their line."""
+    place = box.place or _estimated_place(box)
+    return place, _height(box) if place.lies_across else _width(box)
 
 
 def _line_height(box: TextBox) -> float:

@@ -40,3 +40,7 @@ To measure while building:
 **2026-12-31, spec**
 
 The spec for tickets 20 and 36 together is `.scratch/highlights-and-notes/spec.md`. Work starts from it, not from this file.
+
+**2027-01-01, built**
+
+Built as tickets 01 to 07 of highlights-and-notes, and ticket 61 here. Only the release is left: it points the known limitation on the what's-new page to ticket 59, and marks this ticket done. Until then the status stays as it is, since a test keeps a known limitation from pointing to a ticket that is done.

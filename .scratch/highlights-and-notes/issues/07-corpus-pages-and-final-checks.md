@@ -6,13 +6,13 @@
 
 **Blocked by:** 06, and converter-engine ticket 61
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] The explanation page describes the markings in the DOCX and the Markdown, and says that a kept scan's notes come after it. Its sentence that a kept scan's image shows notes is put right: that is true only of text typed onto the page. The user approves the wording.
 - [x] A synthetic document joins the corpus, with a text page and a scan, both with marks and notes. The harness scores it, and every other document scores as before.
 - [x] Real Word opens a synthetic DOCX with green, yellow, underline and strikethrough on Thai text, notes in and out of tables, and a kept scan followed by its notes, with no blank page.
 - [x] The checks pass: pytest, mypy, `pytest -m ocr`, `pytest -m slow`, the harness, and the checks in the Linux container.
-- [ ] **On the local samples, only after asking the user:**
+- [x] **On the local samples, only after asking the user:**
   - the 8 highlights on the scanned supplement land on the right words, checked against the page images;
   - the text of all four files is the same as before;
   - the time per OCR page, before and after.
@@ -49,5 +49,11 @@ Allowed by the user on 2026-12-31. Converted on this machine, and the outputs de
 
 ### Still open
 
-- **Ticket 61 comes first.** On 2026-12-31 the user chose to fix it before this ticket is closed. Then the scanned supplement is converted again, which the user has allowed, to see that all 8 highlights land and the emptied cell is back. Tickets 20 and 36 are marked done after that.
 - **Replies hidden by the file** (ticket 05): whether Acrobat writes the replies it shows with the Hidden flag needs a file saved by Acrobat, and there was none.
+
+### After ticket 61, on 2027-01-01
+
+- **All 8 highlights on the scanned supplement land.** The eighth was checked against the page's image, and no mark lies over no text any more. The other 7 are as they were. The emptied table cell is filled again.
+- **The text of the other files** is the same, but for one line in the 5-page file and one in the 110-page file, which typed text had taken with it.
+- **The checks were run again** on the final code; ticket 61 has the details.
+- **Tickets 20 and 36 stay open until the release,** though their work is built. A known limitation may point only to open tickets, and its new wording, which the user approves, belongs to the release.

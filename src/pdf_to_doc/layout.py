@@ -217,6 +217,9 @@ class Row:
     # Which of the parts of the page, read one after the other, it lies in (see `columns.reading_parts`).
     # It only tells which column a note lies in, so it makes no row differ from another.
     part: int = field(default=0, compare=False)
+    # A row from the text layer in the stretches that wide spaces set apart, each a row of its own, where
+    # it has such spaces: typed over a scan, they can lie on print that shows between its words.
+    stretches: tuple["Row", ...] = field(default=(), compare=False)
 
 
 def turned_box(box: Box, turn: int, width: float, height: float) -> Box:

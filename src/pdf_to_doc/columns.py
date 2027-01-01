@@ -389,11 +389,16 @@ def printed_lines[P: Placed](boxes: tuple[P, ...]) -> list[list[P]]:
     """Boxes grouped into printed lines, top to bottom, each line left to right."""
     lines: list[list[P]] = []
     for box in sorted((box for box in boxes if box.text.strip()), key=_centre):
-        if lines and abs(_centre(box) - _centre(lines[-1][0])) <= _SAME_LINE * _height(lines[-1][0]):
+        if lines and on_the_line_of(lines[-1], box):
             lines[-1].append(box)
         else:
             lines.append([box])
     return [sorted(line, key=lambda box: box.box[0]) for line in lines]
+
+
+def on_the_line_of[P: Placed](line: list[P], box: Placed) -> bool:
+    """Whether the box sits on the printed line, as its first box tells."""
+    return abs(_centre(box) - _centre(line[0])) <= _SAME_LINE * _height(line[0])
 
 
 def _centre(box: Placed) -> float:
