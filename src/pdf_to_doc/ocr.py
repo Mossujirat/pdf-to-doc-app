@@ -6,9 +6,10 @@ import re
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
+from itertools import groupby
 from os.path import commonprefix
 from statistics import median
 from typing import Literal, NamedTuple, Protocol
@@ -34,6 +35,7 @@ from pdf_to_doc.layout import (
     Row,
     beside_a_row_to_sign_on,
     join_on_baselines,
+    on_one_line,
     set_among,
     stands_in,
     turned_box,
@@ -520,7 +522,7 @@ def _ocr_page(
     # Where each text-layer row lies on the image; and each stretch of them, which typed text is taken by.
     on_image = [_turned_row(row, image.turn, text_layer) for row in text_layer.rows]
     typed = [
-        _LayerRow.of(stretch, _turned_row(stretch, image.turn, text_layer), scale, whole=row)
+        _LayerRow.of(stretch, _turned_row(stretch, image.turn, text_layer), scale, whole=row, turn=image.turn)
         for row in text_layer.rows
         for stretch in row.stretches or (row,)
     ]
@@ -533,7 +535,7 @@ def _ocr_page(
     def laid_out(boxes: tuple[TextBox, ...]) -> _LaidOut:
         """The page's rows and tables, set out from what the engine read, and the font size they take."""
         layer_rows = [row for row in typed if not _reads_better(boxes, row)]
-        texts, among_print = _without_typed([box for box in boxes if box.text.strip()], layer_rows, stood_for)
+        texts = _without_typed([box for box in boxes if box.text.strip()], layer_rows)
         unit = median(map(_line_height, texts)) if texts else 0.0
         texts = _with_check_boxes(texts, check_boxes(_pixels(image), unit) if texts else [])
         texts = [_with_marks(box, image, scale, text_layer.marks) for box in texts]
@@ -572,7 +574,11 @@ def _ocr_page(
         filled = filled_cells(grids, lambda cell: bool(in_cells.get(cell)), rules.straight)
 
         def with_markers(lines: list[list[TextBox]]) -> list[list[TextBox]]:
-            return [_line_with_marker_found(line, pixels, unit / BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
+            found = [_line_with_marker_found(line, pixels, unit / BOX_HEIGHT_PER_FONT_SIZE) for line in lines]
+            return [_line_with_marker_spaced(line) for line in found]
+
+        def moved(row: Row) -> Row:
+            return _placed(row, width / text_layer.width, height / text_layer.height)
 
         lines_by_table = [with_markers(_lines_down(boxes)) for boxes in incomplete if boxes]
         # Sideways text that only a turned reading found is set among the rows once they are told, so
@@ -581,12 +587,12 @@ def _ocr_page(
         outside = _without(outside, missed)
         read = tuple(box for box in outside if not isinstance(box, _LayerRow))
         parts = _reading_parts(read, tuple(box for box in outside if isinstance(box, _LayerRow)))
-        lines_by_part = [with_markers(_lines_with_typed(part, among_print)) for part in parts]
+        lines_by_part = [with_markers(_lines_with_typed(part)) for part in parts]
         lines = [line for part_lines in lines_by_part for line in part_lines]
         lines_in_cells = {cell: _lines_in_cell(boxes_in_cell) for cell, boxes_in_cell in in_cells.items()}
         # A row label can be an item of a list, as a line of the page can.
         lines_in_cells |= {
-            cell: [_line_with_marker_spaced(line) for line in with_markers(printed)]
+            cell: with_markers(printed)
             for cell, printed in lines_in_cells.items()
             if cell.column == 0 and not cell.ruled
         }
@@ -607,12 +613,13 @@ def _ocr_page(
         for number, (part, part_lines) in enumerate(zip(parts, lines_by_part)):
             on_lines = [box for line in part_lines for box in line]
             part_rows = [
-                _placed(row, width / text_layer.width, height / text_layer.height)
-                for row in _put_together([box for box in _without(part, on_lines) if isinstance(box, _LayerRow)])
+                moved(row) for row in _put_together([box for box in _without(part, on_lines) if isinstance(box, _LayerRow)])
             ]
-            part_rows += [_row(line, scale, size) for line in part_lines]
+            part_rows += [_row_with_typed(line, scale, size, moved) for line in part_lines]
             part_rows += [
-                replace(_row([box], scale, size), stands_apart=True) for box in missed if _nearest(parts, box) == number
+                replace(_row(_line_with_marker_spaced([box]), scale, size), stands_apart=True)
+                for box in missed
+                if _nearest(parts, box) == number
             ]
             part_rows = _down_the_page([replace(row, part=number) for row in part_rows])
             first = next((index for index, row in enumerate(part_rows) if not row.stands_apart), None)
@@ -975,14 +982,16 @@ class _LayerRow(TextBox):
 
     row: Row = field(kw_only=True)
     whole: Row = field(kw_only=True)  # the row as typed, of which `row` is a stretch, or all of it
-    sideways: bool = field(kw_only=True)
+    # It reads another way than the print: sideways, or upside down, as text typed upright does on a page
+    # that was turned round to be read.
+    another_way: bool = field(kw_only=True)
 
     @classmethod
-    def of(cls, row: Row, on_image: Row, scale: float, whole: Row) -> "_LayerRow":
+    def of(cls, row: Row, on_image: Row, scale: float, whole: Row, turn: int) -> "_LayerRow":
         box = (on_image.x0 / scale, on_image.y0 / scale, on_image.x1 / scale, on_image.y1 / scale)
         # A single upright character is twice as tall as wide too, but not twice as tall as its font.
         sideways = on_image.y1 - on_image.y0 >= _TALL * max(on_image.x1 - on_image.x0, row.size)
-        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, sideways=sideways)
+        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, another_way=sideways or turn == 180)
 
 
 def _as_typed(rows: Sequence[_LayerRow]) -> list[list[_LayerRow]]:
@@ -1051,7 +1060,6 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
     set its parts apart (`in_columns`), so it stays a line of its own: a table's row, or a label
     and its value. On the corpus's scans, only such rows, signature lines and junk had a gap
     that wide; the detector cuts body text at ordinary spaces."""
-    line = _line_with_marker_spaced(line)
     centre = median(_centre(box) for box in line) * scale
     half = _ROW_HEIGHT_PER_FONT_SIZE * size / 2
     gaps = [(after.box[0] - before.box[2]) * scale for before, after in zip(line, line[1:])]
@@ -1068,6 +1076,20 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
         box_height=median(map(_line_height, _read_by_engine(line) or line)) * scale,
         marks=marks,
     )
+
+
+def _row_with_typed(line: list[TextBox], scale: float, size: float, moved: Callable[[Row], Row]) -> Row:
+    """The printed line as a row, any text typed on it parts of its own (see `Row.parts`). `moved` gives a
+    text-layer row as it lies on the page as read: it keeps its share of the page's height, as one on no
+    printed line does, while it is set among the print by where it lies on the image."""
+    parts: list[Row] = []
+    for _, boxes in groupby(line, key=lambda box: isinstance(box, _LayerRow)):
+        run = list(boxes)
+        typed = [
+            replace(moved(box.row), x0=box.box[0] * scale, x1=box.box[2] * scale) for box in run if isinstance(box, _LayerRow)
+        ]
+        parts += typed or [_row(run, scale, size)]
+    return on_one_line(parts)
 
 
 def _joined(line: list[TextBox]) -> tuple[str, tuple[MarkedStretch, ...]]:
@@ -1126,27 +1148,14 @@ def _reads_better(boxes: tuple[TextBox, ...], row: _LayerRow) -> bool:
     return alike >= _A_READING_OF_IT and unknown_words(reading) < unknown_words(row.text)
 
 
-def _without_typed(
-    boxes: list[TextBox], rows: list[_LayerRow], pictures: list[Box]
-) -> tuple[list[TextBox], list[_LayerRow]]:
+def _without_typed(boxes: list[TextBox], rows: list[_LayerRow]) -> list[TextBox]:
     """The boxes without what the engine read of the text-layer rows typed over the image, which the text
-    layer holds exactly, and of the print that they cover; and the rows that were taken out of a
-    printed line, and so lie on it. A box that holds both is cut: the print before and after the
-    typed text stays. Where it cannot be told which characters are whose, they stay with the print, as
-    text given twice is better than text lost, and the print beside them is uncertain. In one of the
-    `pictures`, such letters may be junk read in its ink, as in initials: they make no line with the
-    typed text, so that page layout can still tell them for junk."""
-    among_print = []
+    layer holds exactly, and of the print that they cover. A box that holds both is cut: the print before
+    and after the typed text stays. Where it cannot be told which characters are whose, they stay with the
+    print, as text given twice is better than text lost, and the print beside them is uncertain."""
     for row in rows:
-        left: list[TextBox] = []
-        for box in boxes:
-            pieces = _cut_around(box, row) if _on_its_line(box, row) else [box]
-            left += pieces
-            cut = not any(piece is box for piece in pieces)
-            if cut and any(piece.confidence >= LOW_CONFIDENCE or not any(_centred_in(piece, area) for area in pictures) for piece in pieces):
-                among_print.append(row)
-        boxes = left
-    return boxes, among_print
+        boxes = [piece for box in boxes for piece in (_cut_around(box, row) if _on_its_line(box, row) else [box])]
+    return boxes
 
 
 def _cut_around(box: TextBox, row: _LayerRow) -> list[TextBox]:
@@ -1186,24 +1195,22 @@ def _part_of(box: TextBox, left: PrintLeft, within: tuple[float, float]) -> Text
     )
 
 
-def _lines_with_typed(part: tuple[TextBox, ...], among_print: list[_LayerRow]) -> list[list[TextBox]]:
-    """The printed lines of a part of the page, as the engine read them, each with the text typed between
-    its words, on both sides of them, or beside them where the engine read the two as one. Any other
-    text-layer row is a row of its own, which page layout joins to what it shares a baseline with."""
-    lines = printed_lines(tuple(_read_by_engine(part)))
-    for stretches in _as_typed([box for box in part if isinstance(box, _LayerRow) and not box.sideways]):
-        first, last = stretches[0].box[0], stretches[-1].box[0]
-        for line in lines:
-            start, end = line[0].box[0], line[-1].box[0]
-            on_line = [row for row in stretches if on_the_line_of(line, row)]
-            if on_line and (
-                first < start < last
-                or any(start < row.box[0] < end or any(row is other for other in among_print) for row in on_line)
-            ):
-                line += stretches
-                line.sort(key=lambda box: box.box[0])
-                break
-    return lines
+def _lines_with_typed(part: tuple[TextBox, ...]) -> list[list[TextBox]]:
+    """The printed lines of a part of the page, as the engine read them, each with the text typed on it
+    among its words or beside them, from left to right, whatever its size and however far along the line
+    it lies. Typed text on no printed line, or that reads another way than the print, is in none of them."""
+    printed = printed_lines(tuple(_read_by_engine(part)))
+    lines = [list(line) for line in printed]
+    for stretches in _as_typed([box for box in part if isinstance(box, _LayerRow) and not box.another_way]):
+        near = [
+            (abs(_centre(row) - _centre(line[0])), number)
+            for number, line in enumerate(printed)
+            for row in stretches
+            if on_the_line_of(line, row)
+        ]
+        if near:
+            lines[min(near)[1]] += stretches
+    return [sorted(line, key=lambda box: box.box[0]) for line in lines]
 
 
 def _read_by_engine(boxes: Sequence[TextBox]) -> list[TextBox]:

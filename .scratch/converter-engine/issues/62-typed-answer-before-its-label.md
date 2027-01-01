@@ -59,3 +59,28 @@ To check while building:
 - The corpus and the four samples, before and after.
 
 Found on the way, as ticket 64: a scanned form with much typed on it is not read with OCR at all, and loses its print. The user chose to do it next, and to deploy the two together.
+
+**2027-01-01, built**
+
+On `fix/typed-answer-on-its-line`. The ticket stays `ready-for-agent` until the release, as a known limitation on the what's-new page points to it, and a test lets one point only to open tickets. The release drops that limitation.
+
+How it works:
+- **`_lines_with_typed` in `ocr.py` sets every typed row on the nearest printed line** whose middle lies within half a box height of its own, from left to right. Text that reads another way than the print is left out: sideways text, and upright text on a page that was turned round to be read.
+- **The row remembers what it was made of** (`Row.parts` in `layout.py`): the print, and each typed text. `remove_page_furniture` looks at the parts each on its own, and puts what is left of them back on one line. So signing rows are whole from the start, and the fourth rule's order, furniture first and lines after, holds for what is removed.
+- **`_with_their_lines` applies the table above.** A typed number beside print is looked at as text and not as a page number, unless the print ends in "หน้า".
+- **Copies of one form** are told by the print and the answers apart, so answers that differ do not hide that the print is the same.
+- **Junk read in initials** is a part of its own too, and goes without the text typed over it. The rule in `_without_typed` that kept the two apart is gone.
+
+Two rules were added to what was decided:
+- **Typed text between two pieces of print stays** when the print does, though it repeats near the edge of another page. Left out, it would leave a hole in the sentence, as in "ข้าพเจ้า สมชาย ใจดี ตกลงรับทุน". It stayed before this work too.
+- **Typed text that repeats beside print that is furniture goes with it at any height.** Typed text alone is found only in the edge band, and print further in, so a letterhead just below the band would have stayed for the sake of its stamp.
+
+What follows from the decisions:
+- A page number typed beside a printed footer, with no word for "page" in the print, now stays on every page, and the footer with it: it cannot be told from a received number.
+- A remark typed more than two characters from its line makes that line a paragraph of its own, as a wide gap does on any page. The words are in order.
+
+Checked:
+- **Forms** with answers of 10 to 20 points, from 6 points above the label to 6 below it; a stamp at the same heights beside a header misread on each page; and one form filled in for three people. All are tests now.
+- **300 made-up forms at random,** old code against new: no letter was lost or added.
+- **The four local samples,** read once with PaddleOCR and converted with both: every letter is the same in all four. Three places changed, all in the 34-page one, where translations typed beside headings now come after them.
+- **The corpus:** `answers-apart-scans` is new. The old code put its answers before their labels, and lost the line "เลขที่รับ 101/2569" on all three pages. The other 44 PDF files came out the same, to the byte in Markdown.

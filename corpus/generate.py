@@ -1644,6 +1644,37 @@ def typed_in_form() -> list[Line]:
     ]
 
 
+# Three scans under one letterhead, each with text typed far along its printed lines, so that the engine boxes
+# the two apart: answers in several sizes, set higher or lower than their labels; a remark in the margin; and in
+# the top edge band a stamp beside the letterhead, and a received number beside the label printed for it.
+LETTERHEAD: list[Line] = [Styled("สัญญาเลขที่ T-62 ฉบับแก้ไขครั้งที่หนึ่ง", y=46), Styled("เลขที่รับ", y=72)]
+ANSWERED_FORM: list[Line] = [
+    *LETTERHEAD,
+    Styled("แบบขอรับทุนวิจัย", y=130),
+    Styled("ชื่อผู้รับทุน", y=180),
+    Styled("หน่วยงาน", y=230),
+    Styled("งบประมาณ", y=280),
+    Styled("ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน", y=340),
+    Styled("และต้องเก็บหลักฐานการจ่ายเงินไว้ไม่น้อยกว่าห้าปี", y=390),
+]
+ANSWERED_CLAUSES: list[list[Line]] = [
+    [
+        *LETTERHEAD,
+        Styled("ผู้ให้ทุนจะจ่ายเงินทุนเป็นงวดตามความก้าวหน้าของงาน", y=180),
+        Styled("และจะตรวจรับงานแต่ละงวดภายในสามสิบวัน", y=230),
+    ],
+    [
+        *LETTERHEAD,
+        Styled("ผู้รับทุนต้องแจ้งการเปลี่ยนแปลงเป็นหนังสือ", y=180),
+        Styled("ก่อนวันสิ้นสุดโครงการไม่น้อยกว่าสองเดือน", y=230),
+    ],
+]
+
+
+def typed_beside_letterhead(number: str) -> list[Line]:
+    return [Styled("เอกสารปกปิด", x=440, y=42, size=14), Styled(number, x=250, y=68, size=14)]
+
+
 TYPED_OVER_DOCUMENTS = (
     SyntheticDocument(
         name="filled-form-scans",
@@ -1662,6 +1693,50 @@ TYPED_OVER_DOCUMENTS = (
                     "| --- | --- |\n"
                     "| 1 | รอยืนยัน |\n"
                     "| 2 | 50,000 |"
+                ),
+            ),
+        ),
+    ),
+    SyntheticDocument(
+        name="answers-apart-scans",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=scanned(
+                    ANSWERED_FORM,
+                    overlay=[
+                        *typed_beside_letterhead("101/2569"),
+                        Styled("สมชาย ใจดี", x=300, y=174, size=20),
+                        Styled("คณะวิทยาศาสตร์", x=300, y=236, size=12),
+                        Styled("250,000 บาท", x=300, y=280),
+                        Styled("แก้แล้ว", x=490, y=336, size=14),
+                    ],
+                    seed=62,
+                ),
+                reference=(
+                    "เลขที่รับ 101/2569\n\n"
+                    "แบบขอรับทุนวิจัย\n\n"
+                    "ชื่อผู้รับทุน สมชาย ใจดี\n\n"
+                    "หน่วยงาน คณะวิทยาศาสตร์\n\n"
+                    "งบประมาณ 250,000 บาท\n\n"
+                    "ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน แก้แล้ว\n\n"
+                    "และต้องเก็บหลักฐานการจ่ายเงินไว้ไม่น้อยกว่าห้าปี"
+                ),
+            ),
+            SyntheticPage(
+                lines=scanned(ANSWERED_CLAUSES[0], overlay=typed_beside_letterhead("102/2569"), seed=63),
+                reference=(
+                    "เลขที่รับ 102/2569\n\n"
+                    "ผู้ให้ทุนจะจ่ายเงินทุนเป็นงวดตามความก้าวหน้าของงาน\n\n"
+                    "และจะตรวจรับงานแต่ละงวดภายในสามสิบวัน"
+                ),
+            ),
+            SyntheticPage(
+                lines=scanned(ANSWERED_CLAUSES[1], overlay=typed_beside_letterhead("103/2569"), seed=64),
+                reference=(
+                    "เลขที่รับ 103/2569\n\n"
+                    "ผู้รับทุนต้องแจ้งการเปลี่ยนแปลงเป็นหนังสือ\n\n"
+                    "ก่อนวันสิ้นสุดโครงการไม่น้อยกว่าสองเดือน"
                 ),
             ),
         ),
