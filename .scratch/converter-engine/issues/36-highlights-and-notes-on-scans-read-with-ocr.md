@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Why it is a ticket of its own:** ticket 20 covers text pages only. Grilling the what's-new page on 2026-11-02 found that scans read with OCR had no ticket. It is one of the page's known limitations (`.scratch/web-service/issues/16-whats-new-page.md`), and the release that closes it drops the limitation.
 

@@ -18,7 +18,7 @@
   - the time per OCR page, before and after.
 
   They are converted on this machine, never by a sub-agent. Only numbers go in the Comments, and the outputs are deleted afterwards.
-- [ ] Tickets 20 and 36 of converter-engine are marked done. The known limitation on the what's-new page is left to the release, which points it to ticket 59.
+- [x] Tickets 20 and 36 of converter-engine are marked done. The known limitation on the what's-new page is left to the release, which points it to ticket 59.
 
 ## Comments
 
@@ -57,3 +57,5 @@ Allowed by the user on 2026-12-31. Converted on this machine, and the outputs de
 - **The text of the other files** is the same, but for one line in the 5-page file and one in the 110-page file, which typed text had taken with it.
 - **The checks were run again** on the final code; ticket 61 has the details.
 - **Tickets 20 and 36 stay open until the release,** though their work is built. A known limitation may point only to open tickets, and its new wording, which the user approves, belongs to the release.
+
+**2027-01-01, with the release:** tickets 20 and 36 are marked done, and the known limitation now points to tickets 59 and 60.

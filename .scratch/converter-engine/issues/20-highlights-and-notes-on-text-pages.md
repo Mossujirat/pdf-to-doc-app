@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Why it is a ticket of its own:** grilling the kept-images feature on 2026-10-22 found it. Kept images show highlights and notes on scans, because the whole page becomes an image. On text pages, the text stays text, so kept images cannot help. The user put this out of that feature's scope.
 
