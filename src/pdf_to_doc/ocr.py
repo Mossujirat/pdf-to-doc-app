@@ -18,7 +18,7 @@ import numpy as np
 import pymupdf
 
 from pdf_to_doc.check_boxes import EMPTY, TICKED, CheckBox, check_boxes
-from pdf_to_doc.columns import on_the_line_of, printed_lines, reading_parts
+from pdf_to_doc.columns import on_one_baseline, on_the_line_of, printed_lines, reading_parts
 from pdf_to_doc.filled_cells import filled_cells
 from pdf_to_doc.grids import Grid, GridCell, PartRules, Rules, across_a_lost_rule, ruled_tables, through, through_a_rule
 from pdf_to_doc.layout import (
@@ -519,8 +519,11 @@ def _ocr_page(
     scale = width / image.width
     # Where each text-layer row lies on the image; and each stretch of them, which typed text is taken by.
     on_image = [_turned_row(row, image.turn, text_layer) for row in text_layer.rows]
-    stretches = [stretch for row in text_layer.rows for stretch in row.stretches or (row,)]
-    typed = [_LayerRow.of(row, _turned_row(row, image.turn, text_layer), scale) for row in stretches]
+    typed = [
+        _LayerRow.of(stretch, _turned_row(stretch, image.turn, text_layer), scale, whole=row)
+        for row in text_layer.rows
+        for stretch in row.stretches or (row,)
+    ]
 
     def on_the_page(pictures: tuple[FoundPicture, ...]) -> list[tuple[FoundPicture, PlacedImage]]:
         """Each picture big enough to be one, and where it lies on the page."""
@@ -602,16 +605,16 @@ def _ocr_page(
         incomplete_tables = tuple(_incomplete_table(table, scale, size) for table in lines_by_table)
         rows: list[Row] = []
         for number, (part, part_lines) in enumerate(zip(parts, lines_by_part)):
+            on_lines = [box for line in part_lines for box in line]
             part_rows = [
-                _placed(box.row, width / text_layer.width, height / text_layer.height)
-                for box in _without(part, [box for line in part_lines for box in line])
-                if isinstance(box, _LayerRow)
+                _placed(row, width / text_layer.width, height / text_layer.height)
+                for row in _put_together([box for box in _without(part, on_lines) if isinstance(box, _LayerRow)])
             ]
             part_rows += [_row(line, scale, size) for line in part_lines]
             part_rows += [
                 replace(_row([box], scale, size), stands_apart=True) for box in missed if _nearest(parts, box) == number
             ]
-            part_rows = sorted((replace(row, part=number) for row in part_rows), key=lambda row: row.y0)
+            part_rows = _down_the_page([replace(row, part=number) for row in part_rows])
             first = next((index for index, row in enumerate(part_rows) if not row.stands_apart), None)
             if len(parts) > 1 and first is not None:
                 part_rows[first] = replace(part_rows[first], starts_block=True)
@@ -971,11 +974,49 @@ class _LayerRow(TextBox):
     boxes; sure of its text, which the text layer holds exactly."""
 
     row: Row = field(kw_only=True)
+    whole: Row = field(kw_only=True)  # the row as typed, of which `row` is a stretch, or all of it
+    sideways: bool = field(kw_only=True)
 
     @classmethod
-    def of(cls, row: Row, on_image: Row, scale: float) -> "_LayerRow":
+    def of(cls, row: Row, on_image: Row, scale: float, whole: Row) -> "_LayerRow":
         box = (on_image.x0 / scale, on_image.y0 / scale, on_image.x1 / scale, on_image.y1 / scale)
-        return cls(row.text, box, 1.0, marks=row.marks, row=row)
+        # A single upright character is twice as tall as wide too, but not twice as tall as its font.
+        sideways = on_image.y1 - on_image.y0 >= _TALL * max(on_image.x1 - on_image.x0, row.size)
+        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, sideways=sideways)
+
+
+def _as_typed(rows: Sequence[_LayerRow]) -> list[list[_LayerRow]]:
+    """The stretches of each text-layer row that are among these, in the order they were typed."""
+    by_row: dict[int, list[_LayerRow]] = {}
+    for row in rows:
+        by_row.setdefault(id(row.whole), []).append(row)
+    return list(by_row.values())
+
+
+def _put_together(rows: Sequence[_LayerRow]) -> list[Row]:
+    """The text-layer rows that no print lies between the stretches of, whole again; and the stretches left
+    of any other, as where a table's cell holds one."""
+    together: list[Row] = []
+    for stretches in _as_typed(rows):
+        whole = stretches[0].whole
+        together += [whole] if len(stretches) == max(len(whole.stretches), 1) else [stretch.row for stretch in stretches]
+    return together
+
+
+def _down_the_page(rows: list[Row]) -> list[Row]:
+    """The rows from the top down, and those of the text layer that follow each other on one baseline from
+    left to right: a row's font can set its top higher than that of the row before it."""
+    ordered: list[Row] = []
+    on_baseline: list[Row] = []  # the last of them, as long as they are typed on one baseline
+    for row in sorted(rows, key=lambda row: row.y0):
+        if row.pieces or not (on_baseline and on_one_baseline(on_baseline[0], row)):
+            ordered += on_baseline
+            on_baseline = []
+        if row.pieces:
+            ordered.append(row)
+        else:
+            on_baseline = sorted([*on_baseline, row], key=lambda row: row.x0)
+    return ordered + on_baseline
 
 
 def _reading_parts(read: tuple[TextBox, ...], layer: tuple[TextBox, ...]) -> list[tuple[TextBox, ...]]:
@@ -990,7 +1031,7 @@ def _reading_parts(read: tuple[TextBox, ...], layer: tuple[TextBox, ...]) -> lis
 
 def _turned_row(row: Row, turn: int, page: PageRows) -> Row:
     """Where the row lies once the page is turned `turn` degrees clockwise."""
-    x0, y0, x1, y1 = turned_box((row.x0, row.y0, row.x1, row.y1), turn, page.width, page.height)
+    x0, y0, x1, y1 = turned_box(row.box, turn, page.width, page.height)
     return replace(row, x0=x0, y0=y0, x1=x1, y1=y1)
 
 
@@ -1147,14 +1188,19 @@ def _part_of(box: TextBox, left: PrintLeft, within: tuple[float, float]) -> Text
 
 def _lines_with_typed(part: tuple[TextBox, ...], among_print: list[_LayerRow]) -> list[list[TextBox]]:
     """The printed lines of a part of the page, as the engine read them, each with the text typed between
-    its words, or beside them where the engine read the two as one. Any other text-layer row is a row of
-    its own, which page layout joins to what it shares a baseline with."""
+    its words, on both sides of them, or beside them where the engine read the two as one. Any other
+    text-layer row is a row of its own, which page layout joins to what it shares a baseline with."""
     lines = printed_lines(tuple(_read_by_engine(part)))
-    for row in (box for box in part if isinstance(box, _LayerRow) and not _tall((box,))):
+    for stretches in _as_typed([box for box in part if isinstance(box, _LayerRow) and not box.sideways]):
+        first, last = stretches[0].box[0], stretches[-1].box[0]
         for line in lines:
-            between = line[0].box[0] < row.box[0] < line[-1].box[0]
-            if on_the_line_of(line, row) and (between or any(row is other for other in among_print)):
-                line.append(row)
+            start, end = line[0].box[0], line[-1].box[0]
+            on_line = [row for row in stretches if on_the_line_of(line, row)]
+            if on_line and (
+                first < start < last
+                or any(start < row.box[0] < end or any(row is other for other in among_print) for row in on_line)
+            ):
+                line += stretches
                 line.sort(key=lambda box: box.box[0])
                 break
     return lines

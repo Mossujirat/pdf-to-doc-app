@@ -45,7 +45,7 @@ class PlacedMark:
     number: int  # tells the page's marks apart: its place among the page's annotations
     kind: MarkKind
     # A text mark's box on each line it runs over, or each straight piece of a highlighter's
-    # stroke, as wide as the stroke.
+    # stroke, as wide as the stroke. None when the file does not say: it then lies over no text.
     shapes: tuple[Shape, ...] = field(compare=False)
 
     def shapes_over(self, x0: float, y0: float, x1: float, y1: float) -> list[Shape]:
@@ -111,9 +111,7 @@ def page_marks(page: pymupdf.Page) -> tuple[PlacedMark, ...]:
         if not _is_mark(annotation) or is_hidden(annotation):
             continue
         kind = _TEXT_MARKS.get(annotation.type[1], "highlight")
-        shapes = tuple(_shapes(annotation, page.rotation_matrix))
-        if shapes:
-            marks.append(PlacedMark(number, kind, shapes))
+        marks.append(PlacedMark(number, kind, tuple(_shapes(annotation, page.rotation_matrix))))
     return tuple(marks)
 
 

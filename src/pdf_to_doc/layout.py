@@ -221,6 +221,10 @@ class Row:
     # it has such spaces: typed over a scan, they can lie on print that shows between its words.
     stretches: tuple["Row", ...] = field(default=(), compare=False)
 
+    @property
+    def box(self) -> Box:
+        return self.x0, self.y0, self.x1, self.y1
+
 
 def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
     """Where a box (x0, y0, x1, y1) on a page or image `width` by `height` lies once that

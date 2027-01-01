@@ -122,7 +122,7 @@ def in_reading_order(page: PageRows) -> PageRows:
     starts a paragraph or list item, as on an OCR page. Either way, each row says which
     part it lies in.
     """
-    drawn = tuple(_Drawn(row.text, (row.x0, row.y0, row.x1, row.y1), order) for order, row in enumerate(page.rows))
+    drawn = tuple(_Drawn(row.text, row.box, order) for order, row in enumerate(page.rows))
     if len(drawn) < 2:
         return page
     parts = reading_parts(drawn, median(_height(box) for box in drawn))
@@ -285,7 +285,7 @@ def _body_and_side_panel[P: Placed](columns: list[tuple[P, ...]]) -> bool:
                 _on_shared_baselines(panel_lines, body) < _OWN_ROWS
                 and _on_shared_baselines(body_lines, panel) < _OWN_ROWS
                 and not any(
-                    _on_one_baseline(start, other) for start in _block_starts(panel_lines) for other in _block_starts(body_lines)
+                    on_one_baseline(start, other) for start in _block_starts(panel_lines) for other in _block_starts(body_lines)
                 )
             )
     return False
@@ -301,10 +301,11 @@ def _block_starts[P: Placed](lines: list[list[P]]) -> list[P]:
 
 def _on_shared_baselines[P: Placed](lines: list[list[P]], beside: tuple[P, ...]) -> float:
     """The share of the lines that share a baseline with a box beside them."""
-    return sum(any(_on_one_baseline(line[0], box) for box in beside) for line in lines) / len(lines)
+    return sum(any(on_one_baseline(line[0], box) for box in beside) for line in lines) / len(lines)
 
 
-def _on_one_baseline(box: Placed, other: Placed) -> bool:
+def on_one_baseline(box: Placed, other: Placed) -> bool:
+    """Whether the two share a baseline, be they in two sizes of type."""
     return abs(_centre(box) - _centre(other)) <= _SAME_BASELINE * _height(box)
 
 

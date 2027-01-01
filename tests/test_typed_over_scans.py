@@ -246,3 +246,49 @@ def test_text_typed_over_the_start_of_a_longer_number_comes_before_what_is_left_
     page = page_read([line], [typed_in(line, "1,250,000", text="2,000,000")], [line])
 
     assert page == "รวม 2,000,000 <mark>1,250,000,000.50 บาท</mark>"
+
+
+def typed_in_two_fonts(source: bytes, y: float, *texts: tuple[str, float], between: str = " " * 30, apart: bool = False) -> bytes:
+    """The PDF with the texts typed on one line, each in its own font size: as one line with wide spaces
+    between, or set `apart`, each as a line of its own, the last first. A larger font's box starts higher up."""
+    doc = pymupdf.open(stream=source, filetype="pdf")
+    font, x = pymupdf.Font("helv"), LEFT
+    writers = [pymupdf.TextWriter(doc[0].rect)]
+    for text, size in texts:
+        _, (x, _) = writers[-1].append((x, y), text, font=font, fontsize=size)
+        if apart:
+            x += 120
+            writers.append(pymupdf.TextWriter(doc[0].rect))
+        else:
+            _, (x, _) = writers[-1].append((x, y), between, font=font, fontsize=size)
+    for writer in reversed(writers):
+        if writer.text_rect.is_valid and not writer.text_rect.is_empty:
+            writer.write_text(doc[0])
+    filled: bytes = doc.tobytes()
+    return filled
+
+
+@pytest.mark.parametrize("apart", [False, True])
+def test_text_typed_on_one_line_in_two_font_sizes_keeps_its_order(apart: bool) -> None:
+    printed = [CLAUSES[0], "", "", "", CLAUSES[1]]
+    source = typed_in_two_fonts(pdf(Scan(printed, dpi=50)), TOP + 2 * LINE_HEIGHT, ("Ref No.", 12), ("12345", 16), apart=apart)
+
+    page = page_texts(convert(source, ocr=FakeEngine(printed)).output.decode("utf-8"))[0]
+
+    assert page.split() == [CLAUSES[0], "Ref", "No.", "12345", CLAUSES[1]]
+
+
+def test_print_that_one_typed_line_lies_either_side_of_stays_between_its_words() -> None:
+    printed = [Styled("ตำแหน่ง", x=250, y=TOP), *(Styled(clause, y=300 + 60 * number) for number, clause in enumerate(CLAUSES))]
+    source = typed_in_two_fonts(pdf(Scan(printed, dpi=50)), TOP, ("Somchai", 12), ("Researcher", 16), between=" " * 75)
+
+    [page] = page_texts(convert(source, ocr=FakeEngine(printed)).output.decode("utf-8"))
+
+    assert page.split("\n\n")[0] == "Somchai ตำแหน่ง Researcher"
+
+
+@pytest.mark.parametrize("line", ["จัดทำสัญญาจำนวน 2 ฉบับ", "จัดทำสัญญาจำนวน ก ฉบับ", "จัดทำสัญญาจำนวน 2"])
+def test_an_answer_of_one_character_stays_on_its_line(line: str) -> None:
+    label, answer, *_ = line.split()
+
+    assert page_read([label], [typed_in(line, answer)], [line]) == line

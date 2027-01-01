@@ -91,3 +91,13 @@ Left out, as ticket 62: an answer that OCR boxed apart from its label can come o
 The review against this ticket found the typed name lost over print (the last point above, older than this work), a wrong number left where spaces set thousands apart, the wrong order beside a dotted blank, and print in a picture lost. All are fixed, each with a test. The samples and the corpus came out the same after the fixes as before them.
 
 All checks passed on the final code, on Windows and in the Linux image: mypy, the fast tests, 56 tests with real PaddleOCR and the slow test; and in the image the harness with its gate, the conversion of a mounted file, and the one through the sandbox entry point. The readings and outputs of the local samples were deleted.
+
+**2027-01-01, after the reviews of pull request #48**
+
+Two faults in the order of typed text were found, both seen with real PaddleOCR, and fixed with tests:
+- **A typed line with wide spaces could come out back to front,** as "12345 Ref No.", where its parts are in two fonts or sizes. It is now taken in stretches only where print lies between them, and is one row again elsewhere. Rows typed apart on one baseline are read from left to right too, which was wrong before this work.
+- **An answer of one character left its line,** as "2" in "จัดทำสัญญาจำนวน 2 ฉบับ". Its box is twice as tall as wide, so it was taken for sideways text. A row is now sideways only when it is also twice as tall as its font.
+
+Also, a mark whose file does not say what it covers is now counted as lying over no text. It was left out without a word.
+
+On 330 made-up forms with the fake engine, every line came out in order and nothing was lost; 10 gave some text twice, marked as uncertain, as decided. All 44 files of `corpus/synthetic` and `corpus/degraded` came out the same, to the byte in Markdown. The local samples were not converted again.

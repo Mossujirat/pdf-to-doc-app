@@ -516,6 +516,17 @@ def test_marks_over_no_text_are_reported_with_their_pages() -> None:
     assert "ข้อความที่มีผู้ทำเครื่องหมายไว้" not in summary_of(result)
 
 
+def test_a_mark_whose_file_does_not_say_what_it_covers_is_reported() -> None:
+    # Viewers may show it by its picture alone. It lies over text, but the file does not say which.
+    source = pymupdf.open(stream=marked(pdf(["เงื่อนไขการจ่ายเงิน"]), TextMark("highlight", "การจ่ายเงิน")), filetype="pdf")
+    [mark] = source[0].annots()
+    source.xref_set_key(mark.xref, "QuadPoints", "null")
+
+    result = convert(source.tobytes())
+
+    assert [(page.highlights, page.marks_over_no_text) for page in result.summary.pages] == [(0, 1)]
+
+
 def test_a_mark_over_no_text_is_reported_though_it_touches_a_table() -> None:
     grid = Grid((("งวดที่", "จำนวนเงิน"), ("1", "5,000 บาท")), widths=(100, 150), y=300)
     source = pdf([*[CLAUSE] * 5, grid])  # the table ends 322 points across the page
