@@ -1,6 +1,6 @@
 # The deploys of December 2026
 
-**Status:** all three deployed. Production runs `ee25e29` since 30 December. The rounds before are in `.scratch/next-deploy-2026-11.md`.
+**Status:** all three deployed. The rounds before are in `.scratch/next-deploy-2026-11.md`, the next ones in `.scratch/next-deploy-2027-01.md`.
 
 ## Deployed 2026-12-26
 
@@ -37,7 +37,7 @@ Production ran `d12116a` until the next day.
 
 ## Deployed 2026-12-30
 
-Production runs `ee25e29`.
+Production ran `ee25e29` until 1 January 2027.
 
 | Ticket | PR | What it fixed |
 | --- | --- | --- |
@@ -49,8 +49,3 @@ Production runs `ee25e29`.
 - **The smoke test's check "DOCX as written"** reads only the text outside tables, so it counts missing text in any file with a table. The two files it uses have none. Keep that in mind before adding a file to it.
 - **The counters before it** were empty: no conversion and no refusal since 29 December.
 - **Afterwards:** `/health` answers `ok`, `/source-code` opens `ee25e29`, and the what's-new page shows the release. `gmt`'s disk has 18 GB free, 81% used.
-
-## The next deploy
-
-- **Read the counters first,** for web-service ticket 17's question: do visitors' browsers send uploads that are refused, such as `upload: null origin`? They have been counting since 30 December, as each deploy starts them again.
-- **Still open from the launch:** a file near 50 MB through Funnel, and Funnel on IPv6.

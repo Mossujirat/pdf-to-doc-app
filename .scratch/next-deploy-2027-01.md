@@ -1,0 +1,27 @@
+# The deploys of January 2027
+
+**Status:** deployed on 1 January. Production runs `a42d72d`. The rounds before are in `.scratch/next-deploy-2026-12.md`.
+
+## Deployed 2027-01-01
+
+Production ran `ee25e29` before it, since 30 December.
+
+| Ticket | PR | What it fixed |
+| --- | --- | --- |
+| converter-engine 29 | #45 | sideways text inside upright pages is read |
+| tables-on-ocr-pages 12 | #46 | tables whose rules scan light are found |
+| tables-on-ocr-pages 13 | #47 | tables with gaps in their rules stay whole, and filled cells are marked |
+| converter-engine 20 and 36 | #48 | highlights, underlines, strikeouts and notes from PDF programs come out |
+| converter-engine 61 | #48 | printed lines of a scan are no longer lost where typed text touches them |
+
+- **The release,** PR #49, worded and approved by the user, twice: the review found that strikeouts drawn with a line tool or pen, and replies the file hides, are left out without a word. The known limitations now warn of both, and point to the new ticket 63. Others point to tickets 58, 59, 60 and 62, and to tables ticket 14.
+- **Staging** passed its smoke test at `a42d72d` and was stopped. Six synthetic files of this round went through it too: `marks-and-notes`, `filled-form-scans`, `schedule-chart`, `light-rule-table-scans`, `broken-rule-table-scans` and `sideways-headers`. All finished, each with the same Markdown as on the developer's machine. The smoke test's own two files hold no highlight, note or typed answer.
+- **The counters before it** held no conversion since 30 December, and 4 refusals as "other address: no origin", all within two seconds on 31 December. No upload was refused.
+- **Afterwards:** `/health` answers `ok`, `/source-code` opens `a42d72d`, and the what's-new page shows the release.
+- **`gmt`'s disk** has 16 GB free, 84% used. Docker's build cache holds 29.8 GB of it, 13.2 GB reclaimable. Other services on `gmt` use the same cache, so clear it only with the user's word.
+
+## The next deploy
+
+- **Read the counters first,** for web-service ticket 17's question: do visitors' browsers send uploads that are refused, such as `upload: null origin`? They have been counting since 1 January, as each deploy starts them again. None was seen from 30 December to 1 January, but nobody converted a file then either.
+- **Check `gmt`'s disk** before the next image build.
+- **Still open from the launch:** a file near 50 MB through Funnel, and Funnel on IPv6.
