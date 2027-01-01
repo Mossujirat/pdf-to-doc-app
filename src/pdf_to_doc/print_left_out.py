@@ -52,8 +52,8 @@ def shows_uncovered_print(
     paper = cv2.morphologyEx(grey, cv2.MORPH_CLOSE, np.ones((reach, reach), np.uint8))
     ink = (cv2.subtract(paper, grey) > _INK_CONTRAST) & scanned
     ink &= ~straight_lines(ink, RULE * zoom)
-    for x0, y0, x1, y1 in covered:
-        ink[pixels_of((x0 - _ROW_PADDING, y0 - _ROW_PADDING, x1 + _ROW_PADDING, y1 + _ROW_PADDING), zoom)] = False
+    for box in covered:
+        ink[pixels_of(box, zoom, _ROW_PADDING)] = False
     _, _, pieces, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
     boxes = [(x / zoom, y / zoom, (x + width) / zoom, (y + height) / zoom) for x, y, width, height, _ in pieces[1:]]
     letters = sorted(box for box in boxes if _like_a_letter(box) and top < (box[1] + box[3]) / 2 < bottom)
@@ -62,10 +62,13 @@ def shows_uncovered_print(
     return _holds_a_line(letters) or _holds_a_line(on_its_side) or _holds_two_letters_and_a_mark(letters)
 
 
-def pixels_of(box: Box, zoom: float) -> tuple[slice, slice]:
-    """The pixels of a render of the page, `zoom` of them to the point, that a box on the page covers."""
-    x0, y0, x1, y1 = (max(0, int(edge * zoom)) for edge in box)
-    return slice(y0, y1 + 1), slice(x0, x1 + 1)
+def pixels_of(box: Box, zoom: float, padding: float = 0.0) -> tuple[slice, slice]:
+    """The pixels of a render of the page, `zoom` of them to the point, that a box on the page covers,
+    `padding` points wider on every side."""
+    x0, y0, x1, y1 = box
+    left, top = (max(0, int((edge - padding) * zoom)) for edge in (x0, y0))
+    right, bottom = (max(0, int((edge + padding) * zoom)) for edge in (x1, y1))
+    return slice(top, bottom + 1), slice(left, right + 1)
 
 
 def _like_a_letter(piece: Box) -> bool:
@@ -77,9 +80,10 @@ def _holds_a_line(letters: list[Box]) -> bool:
     """Whether enough of the pieces, sorted from left to right, lie side by side to be a line of print."""
     lines: list[tuple[Box, int]] = []  # the last letter of each line so far, and how many it holds
     for letter in letters:
+        lines = [line for line in lines if letter[0] - line[0][2] <= _LETTER_GAP]  # the rest have ended
         for number, (last, count) in enumerate(lines):
             shared = min(last[3], letter[3]) - max(last[1], letter[1])
-            if letter[0] - last[2] <= _LETTER_GAP and shared >= _SIDE_BY_SIDE * min(last[3] - last[1], letter[3] - letter[1]):
+            if shared >= _SIDE_BY_SIDE * min(last[3] - last[1], letter[3] - letter[1]):
                 if count + 1 >= _LINE:
                     return True
                 lines[number] = (letter, count + 1)

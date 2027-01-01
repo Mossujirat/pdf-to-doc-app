@@ -261,6 +261,33 @@ def test_visible_text_over_a_letterhead_image_is_still_read_from_the_text_layer(
     assert engine.images == []
 
 
+def test_a_page_drawn_as_shapes_around_a_picture_of_words_is_still_read() -> None:
+    # A page from a PDF printer with a screenshot in it: no text layer, and words in the picture.
+    doc = pymupdf.open(stream=pdf(Drawn([CLAUSES[0]] * 14)), filetype="pdf")
+    with pymupdf.open(stream=pdf(Scan(["เข้าสู่ระบบ", "ยกเลิก"], dpi=100)), filetype="pdf") as screen:
+        shot = screen[0].get_pixmap(dpi=100, clip=pymupdf.Rect(60, 70, 300, 160))
+    doc[0].insert_image(pymupdf.Rect(72, 430, 523, 740), pixmap=shot, keep_proportion=False)
+    engine = FakeEngine(CLAUSES)
+
+    result = convert(doc.tobytes(), ocr=engine, keep_images=True)
+
+    assert [page.kind for page in result.summary.pages] == ["ocr"]
+    assert CLAUSES[0] in markdown_pages(result)[0]
+
+
+@pytest.mark.parametrize("keep_images", [False, True], ids=["images read", "images kept"])
+def test_small_shapes_drawn_on_a_slide_over_its_background_are_no_print(keep_images: bool) -> None:
+    doc = pymupdf.open(stream=pdf(Scan([], overlay=CLAUSES, dpi=50)), filetype="pdf")
+    for box in range(5):
+        doc[0].draw_rect(pymupdf.Rect(100 + 30 * box, 500, 120 + 30 * box, 520), color=(0, 0, 0), width=1.5)
+    engine = FakeEngine()
+
+    result = convert(doc.tobytes(), ocr=engine, keep_images=keep_images)
+
+    assert [page.kind for page in result.summary.pages] == ["text"]
+    assert engine.images == []
+
+
 @pytest.mark.parametrize("letterhead", [False, True], ids=["on a plain page", "on a letterhead image"])
 def test_a_transparent_picture_over_text_does_not_hide_it(letterhead: bool) -> None:
     # A stamp on a transparent ground, pressed over all the text, which still shows through. On a

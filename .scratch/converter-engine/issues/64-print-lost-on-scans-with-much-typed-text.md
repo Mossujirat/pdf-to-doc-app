@@ -100,3 +100,14 @@ Left as they are:
 The review against this ticket found that "ชื่อ" alone was lost, and print under the wide spaces of typed text. Both are fixed, with tests. The review of the code's standards found no breach; it led to less repeated code, and to clearer names and comments. On the way, the page's render was given the limit that others have, so that a huge page cannot fill the memory.
 
 On the final code, on Windows: mypy, the fast tests, 58 tests with real PaddleOCR, the slow test and the corpus gate passed, and the samples and the corpus came out as listed above. The checks in the Linux image are left to CI. Nothing of the local samples was kept but these numbers.
+
+**2027-01-01, after the reviews of pull request #51**
+
+Three faults were found, each new with this work and seen on made-up pages before it was fixed:
+- **A page drawn as shapes, with a picture of words in it,** such as a screenshot, was taken for a scan. With images kept, it came out as an image without its text. A page without a text layer now leaves nothing out, and is read as it was before.
+- **Small boxes drawn on a slide over its background image** counted as print, so the slide was read with OCR, or became an image with images kept. Small shapes that the page draws itself no longer count.
+- **Thousands of scattered specks** could take 1.9 seconds to look through. It now takes 0.1 seconds on the same page.
+
+Left as it is: a background image with a dark, strong pattern behind the text still counts as print, so such a slide is read with OCR, or becomes an image with images kept. A plain or shaded background does not.
+
+Every check listed above was run again on this code and passed, and no page of the samples is read another way than before this ticket.

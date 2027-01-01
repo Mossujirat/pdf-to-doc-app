@@ -58,6 +58,10 @@ _NOTHING_BUT_PICTURES = 0.98
 # picture beside the text of a page. Print is looked for at this resolution.
 _TEXT_ON_THE_PICTURE = 0.5
 _PRINT_DPI = 100
+# A shape the page draws itself, at most this large (points), could pass for a letter of that print. Its
+# line reaches this far past its box.
+_SMALL_SHAPE = 48.0
+_LINE_WIDTH = 1.0
 # A scan made searchable hides the text of its picture: drawn invisible, or under an
 # opaque image drawn after it. Text is under an image when this share of its box lies
 # in the image's, nearly all, as a glyph's box reaches a little past what it draws; a row
@@ -262,7 +266,9 @@ def _covered(rows: PageRows) -> list[Box]:
 
 def _leaves_print_out(page: pymupdf.Page, rows: PageRows) -> bool:
     """Whether a picture of a page lies behind the rows and tables, and its body shows a line of print that
-    none of them lies on. Print between two stretches of a row lies under its spaces alone, so it counts."""
+    none of them lies on. Print between two stretches of a row lies under its spaces alone, so it counts.
+    Small shapes that the page draws itself, such as the boxes on a slide, are not in the picture, and do
+    not. A page without text leaves nothing out: `_ink_needing_ocr` tells how it is read."""
     shape = (int(rows.height * _DRAWN_ZOOM) + 1, int(rows.width * _DRAWN_ZOOM) + 1)
     pictured = _pictured(shape, rows.images)
     if _body(pictured).mean() < _PICTURE_OF_A_PAGE:
@@ -272,14 +278,22 @@ def _leaves_print_out(page: pymupdf.Page, rows: PageRows) -> bool:
     text = np.zeros(shape, dtype=np.bool_)
     for box in covered:
         text[pixels_of(box, _DRAWN_ZOOM)] = True
-    if (text & pictured).sum() < _TEXT_ON_THE_PICTURE * text.sum():
+    if not text.any() or (text & pictured).sum() < _TEXT_ON_THE_PICTURE * text.sum():
         return False
     # A page larger than Word takes is drawn smaller, or it could fill the memory.
     zoom = _PRINT_DPI / 72 * min(1.0, LARGEST_PAGE / max(rows.width, rows.height))
     grey = _in_grey(page, zoom)
     scanned = _pictured(grey.shape, rows.images, zoom)
+    for box in _small_shapes(page):
+        scanned[pixels_of(box, zoom, _LINE_WIDTH)] = False
     band = EDGE_BAND * rows.height
     return shows_uncovered_print(grey, zoom, scanned, covered, band, rows.height - band)
+
+
+def _small_shapes(page: pymupdf.Page) -> list[Box]:
+    """Where the page draws shapes of its own no larger than a letter, on the page as shown."""
+    shapes = [pymupdf.Rect(box) * page.rotation_matrix for what, box in page.get_bboxlog() if what in ("fill-path", "stroke-path")]
+    return [(shape.x0, shape.y0, shape.x1, shape.y1) for shape in shapes if max(shape.width, shape.height) <= _SMALL_SHAPE]
 
 
 def _in_a_picture_of_a_page(inked: npt.NDArray[np.bool_], rows: PageRows) -> bool:
