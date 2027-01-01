@@ -1,6 +1,7 @@
 """Text typed over a scan: outputs take it from the file, and keep the print beside it (ticket 61)."""
 
 from collections.abc import Sequence
+from typing import Literal
 
 import pymupdf
 import pytest
@@ -445,3 +446,139 @@ def test_text_typed_on_a_sideways_page_joins_a_line_only_when_it_reads_the_same_
 
     assert "Somchai Jaidee" in page
     assert (f"{LABEL} Somchai Jaidee" in page) == joins
+
+
+# A scan whose text layer covers much of it, but not all of its print: a form with much typed over it, or a
+# scan made searchable whose hidden text has gaps. The print left out is read (ticket 64).
+
+LONG_ANSWER = "บริษัท ตัวอย่างการวิจัยและพัฒนา จำกัด (มหาชน)"
+LABELS = ["ชื่อผู้รับทุน", "ที่อยู่", "โครงการ", "หน่วยงาน", "โทรศัพท์", "อีเมล", "ธนาคาร", "หมายเหตุ"]
+
+
+def answers_typed(texts: Sequence[str], size: float = FONT_SIZE, first: int = 0) -> list[Line]:
+    """Each text typed beside the label on its line, from the page's line `first` on."""
+    return [Styled(text, size=size, x=190, y=TOP + LINE_HEIGHT * (first + number)) for number, text in enumerate(texts)]
+
+
+def test_a_form_with_much_typed_over_it_keeps_its_print() -> None:
+    printed = ["แบบขอรับทุน", "", *LABELS]
+    form = Scan(printed, overlay=answers_typed([LONG_ANSWER] * len(LABELS), first=2), dpi=150)
+
+    result = convert(pdf(form), ocr=FakeEngine(printed))
+
+    [page] = page_texts(result.output.decode("utf-8"))
+    assert [summary.kind for summary in result.summary.pages] == ["ocr"]
+    assert page.split("\n\n") == ["แบบขอรับทุน", *(f"{label} {LONG_ANSWER}" for label in LABELS)]
+
+
+@pytest.mark.parametrize("searchable", ["over", "under"])
+def test_lines_that_hidden_text_misses_are_read_and_the_rest_comes_from_the_file(
+    searchable: Literal["over", "under"],
+) -> None:
+    printed = [Styled(f"ข้อ {number} ผู้รับทุนต้องส่งรายงาน", y=TOP + 26 * number) for number in range(1, 7)]
+    # The engine loses a mark on every line, and the file holds all lines but one exactly.
+    misread = [Styled(line.text.replace("ต้อง", "ตอง"), y=line.y) for line in printed]
+
+    scan = Scan(printed, dpi=150, searchable=searchable, hidden=[*printed[:3], *printed[4:]])
+
+    result = convert(pdf(scan), ocr=FakeEngine(misread))
+
+    [page] = page_texts(result.output.decode("utf-8"))
+    assert [summary.kind for summary in result.summary.pages] == ["ocr"]
+    assert [line for line in printed if line.text not in page] == [printed[3]]
+    assert page.index(printed[2].text) < page.index("ข้อ 4") < page.index(printed[4].text)
+
+
+MANY_TYPED: list[Line] = [Styled(LONG_ANSWER, x=150, y=250 + 24 * line) for line in range(12)]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        Styled("หมายเหตุ"),
+        Styled("เพศ"),
+        Styled("ชื่อ"),
+        Styled("แบบขอรับทุน", size=48, y=180),
+        # No marks over or under its letters, so that no two of them lie side by side on the page.
+        Styled("Name", x=100, y=400, turn=90),
+    ],
+    ids=["a label", "a short label", "a label of two letters and their marks", "a title in large type", "a sideways label"],
+)
+def test_one_piece_of_print_over_many_typed_lines_is_enough_to_read_the_page(label: Styled) -> None:
+    form = Scan([label], overlay=MANY_TYPED, dpi=150)
+
+    result = convert(pdf(form), ocr=FakeEngine([label]))
+
+    assert [page.kind for page in result.summary.pages] == ["ocr"]
+    assert label.text in page_texts(result.output.decode("utf-8"))[0]
+
+
+def test_print_that_only_the_wide_spaces_of_typed_text_lie_on_is_read() -> None:
+    # Two answers typed on each line as one text, with the spaces between them over the label.
+    answers = [Styled("สมชาย ใจดี" + " " * 60 + "นักวิจัย", y=TOP + 40 * line) for line in range(8)]
+    labels = [Styled("ตำแหน่ง", x=220, y=TOP + 40 * line) for line in range(8)]
+
+    result = convert(pdf(Scan(labels, overlay=answers, dpi=150)), ocr=FakeEngine(labels))
+
+    assert page_texts(result.output.decode("utf-8"))[0].count("ตำแหน่ง") == len(labels)
+
+
+def test_print_on_a_scan_stored_in_strips_is_read() -> None:
+    doc = pymupdf.open(stream=pdf(MANY_TYPED), filetype="pdf")
+    with pymupdf.open(stream=pdf(Scan(["หมายเหตุ"], dpi=150)), filetype="pdf") as scan:
+        height = doc[0].rect.height / 10
+        for strip in range(10):
+            place = pymupdf.Rect(0, strip * height, doc[0].rect.width, (strip + 1) * height)
+            pixels = scan[0].get_pixmap(dpi=150, clip=place, colorspace=pymupdf.csGRAY)
+            doc[0].insert_image(place, pixmap=pixels, overlay=False)
+
+    result = convert(doc.tobytes(), ocr=FakeEngine(["หมายเหตุ"]))
+
+    assert "หมายเหตุ" in page_texts(result.output.decode("utf-8"))[0]
+
+
+# Read from its text layer still: OCR would add nothing but time and misreads.
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        [Picture("signature", 150, 50), Picture("black signature", 150, 50)],
+        [Picture("stamp", 90, 90)],
+        [Picture("chart", 200, 200)],
+        [Picture("dark photo", 300, 200)],
+        [Grid(rows=(("", "", ""),) * 5, widths=(60, 200, 190))],
+        [Styled("." * 90)],
+    ],
+    ids=["signatures", "a stamp", "a chart", "a photo", "an empty ruled table", "a dotted blank"],
+)
+def test_a_searchable_scan_whose_hidden_text_holds_its_print_is_not_read_with_ocr(beside: list[Line]) -> None:
+    engine = FakeEngine()
+    printed = [Styled(CLAUSES[line % 2], y=TOP + 26 * line) for line in range(6)]
+
+    result = convert(pdf(Scan([*printed, "", *beside], dpi=150, searchable="over", hidden=printed)), ocr=engine)
+
+    assert [page.kind for page in result.summary.pages] == ["text"]
+    assert engine.images == []
+
+
+@pytest.mark.parametrize("keep_images", [False, True], ids=["images read", "images kept"])
+def test_a_letter_typed_on_a_letterhead_image_stays_a_text_page(keep_images: bool) -> None:
+    engine = FakeEngine()
+    letterhead = [Styled("สำนักงานตัวอย่างการวิจัย", y=40), Styled("99 ถนนตัวอย่าง กรุงเทพฯ 10400", size=12, y=800)]
+
+    result = convert(pdf(Scan(letterhead, overlay=CLAUSES * 5, dpi=150)), ocr=engine, keep_images=keep_images)
+
+    assert [page.kind for page in result.summary.pages] == ["text"]
+    assert engine.images == []
+
+
+@pytest.mark.ocr
+def test_paddleocr_reads_the_print_that_a_text_layer_leaves_out() -> None:
+    result = convert((SYNTHETIC / "print-left-out-scans.pdf").read_bytes())
+
+    assert [page.kind for page in result.summary.pages] == ["ocr", "ocr"]
+    for number, page in enumerate(page_texts(result.output.decode("utf-8")), start=1):
+        reference = (SYNTHETIC / "print-left-out-scans" / reference_file_name(number)).read_text(encoding="utf-8-sig")
+        assert len(page.split("\n\n")) == len(reference.split("\n\n")), f"page {number}"
+        assert score_page(page, reference).cer < 0.05, f"page {number}"

@@ -67,7 +67,7 @@ _SOLID = 0.35
 # underline OCR did not read. It is no ink, so a signature that crosses it stays a mark of its own and
 # is not joined into one too long to be anything but a rule (code review of PR #35). Half an inch is
 # far longer than any straight stroke of print at the samples' sizes. A guess, not measured.
-_RULE = 36.0
+RULE = 36.0
 # A highlight is no ink: a mark whose box is this share or more bright colour, a channel above
 # `_BRIGHT` and saturated above `_BRIGHT_SATURATION`, is the paper marked with a highlighter, and the
 # print under it passed for ink. On the samples this dropped what the user checked was right to drop.
@@ -131,7 +131,7 @@ def ink_marks(
     black = (brightest < _DARK) & ~coloured
     for x0, y0, x1, y1 in printed:
         black[max(0, int(y0 * shrink)) : max(0, math.ceil(y1 * shrink)), max(0, int(x0 * shrink)) : max(0, math.ceil(x1 * shrink))] = False
-    black &= ~_rules(black, _RULE * dpi * shrink / 72)
+    black &= ~straight_lines(black, RULE * dpi * shrink / 72)
     ink = coloured | black
     bright = (brightest > _BRIGHT) & (brightest - darkest > _BRIGHT_SATURATION * brightest)
     joined = _grown(coloured, _COLOURED_REACH * dpi * shrink / 72) | _grown(black, black_join * shrink / 2)
@@ -162,7 +162,7 @@ def ink_marks(
     return marks
 
 
-def _rules(ink: npt.NDArray[np.bool_], length: float) -> npt.NDArray[np.bool_]:
+def straight_lines(ink: npt.NDArray[np.bool_], length: float) -> npt.NDArray[np.bool_]:
     """The ink that lies in straight lines across or down at least `length` pixels long. A line may
     drift a pixel either way along its length, as a rule does on a scan a little askew."""
     pixels = max(1, round(length))

@@ -1675,6 +1675,34 @@ def typed_beside_letterhead(number: str) -> list[Line]:
     return [Styled("เอกสารปกปิด", x=440, y=42, size=14), Styled(number, x=250, y=68, size=14)]
 
 
+# A form with so much typed over it that its text layer covers more of the page than its print does.
+LONG_ANSWERS = (
+    ("ชื่อผู้รับทุน", "บริษัท ตัวอย่างการวิจัยและพัฒนา จำกัด (มหาชน)"),
+    ("ที่ตั้ง", "99 ถนนพหลโยธิน แขวงจตุจักร เขตจตุจักร กรุงเทพมหานคร"),
+    ("โครงการ", "พัฒนาระบบตรวจวัดคุณภาพน้ำสำหรับเกษตรกรรายย่อย"),
+    ("ผู้ประสานงาน", "นางสาวสมหญิง ใจดี ผู้จัดการฝ่ายวิจัยและพัฒนา"),
+    ("งบประมาณ", "1,250,000 บาท (หนึ่งล้านสองแสนห้าหมื่นบาทถ้วน)"),
+    ("ระยะเวลา", "ตั้งแต่วันที่ 5 มกราคม 2570 ถึงวันที่ 4 มกราคม 2571"),
+)
+LONG_ANSWER_BASELINES = [170 + 36 * number for number in range(len(LONG_ANSWERS))]
+# Clauses of a scan made searchable, whose hidden text misses the third and the sixth.
+HIDDEN_CLAUSES: list[Line] = [
+    Styled(f"ข้อ {number} {clause}", y=90 + 40 * number)
+    for number, clause in enumerate(
+        (
+            "ผู้รับทุนต้องส่งรายงานความก้าวหน้าทุกหกเดือน",
+            "ผู้ให้ทุนจะจ่ายเงินทุนเป็นสามงวด",
+            "งวดแรกจำนวน 150,000 บาท เมื่อลงนามในสัญญา",
+            "ผู้รับทุนต้องเก็บหลักฐานการจ่ายเงินไว้ห้าปี",
+            "คู่สัญญาเก็บเอกสารไว้ฝ่ายละฉบับ",
+            "สัญญาสิ้นสุดวันที่ 30 กันยายน 2570",
+            "ผลงานวิจัยเป็นของผู้ให้ทุน",
+        ),
+        start=1,
+    )
+]
+
+
 TYPED_OVER_DOCUMENTS = (
     SyntheticDocument(
         name="filled-form-scans",
@@ -1738,6 +1766,31 @@ TYPED_OVER_DOCUMENTS = (
                     "ผู้รับทุนต้องแจ้งการเปลี่ยนแปลงเป็นหนังสือ\n\n"
                     "ก่อนวันสิ้นสุดโครงการไม่น้อยกว่าสองเดือน"
                 ),
+            ),
+        ),
+    ),
+    SyntheticDocument(
+        name="print-left-out-scans",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=scanned(
+                    [
+                        Styled("แบบขอรับทุนวิจัย", y=130),
+                        *(Styled(label, y=y) for (label, _), y in zip(LONG_ANSWERS, LONG_ANSWER_BASELINES)),
+                    ],
+                    overlay=[Styled(answer, x=170, y=y) for (_, answer), y in zip(LONG_ANSWERS, LONG_ANSWER_BASELINES)],
+                    seed=65,
+                ),
+                reference="\n\n".join(["แบบขอรับทุนวิจัย", *(f"{label} {answer}" for label, answer in LONG_ANSWERS)]),
+            ),
+            SyntheticPage(
+                lines=replace(
+                    scanned(HIDDEN_CLAUSES, seed=66),
+                    searchable="over",
+                    hidden=[*HIDDEN_CLAUSES[:2], *HIDDEN_CLAUSES[3:5], HIDDEN_CLAUSES[6]],
+                ),
+                reference="\n\n".join(line.text for line in HIDDEN_CLAUSES if isinstance(line, Styled)),
             ),
         ),
     ),
