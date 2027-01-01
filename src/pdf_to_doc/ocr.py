@@ -480,7 +480,8 @@ def _ocr_page(
 
     Typed text over a scan, and a header stamped there, is taken from the text layer, which
     holds it exactly. What the engine read under it is dropped, while the print beside it stays
-    (see `_without_typed`); unless the engine's reading of a row holds fewer words outside the
+    (see `_without_typed`), with the typed text in its place on the same line (see
+    `_lines_with_typed`); unless the engine's reading of a row holds fewer words outside the
     word list, as when the row's font reports some letters wrongly. Each row the engine read gets
     the geometry of a text-layer row: the page's font size, estimated from the usual box height,
     and a height in proportion to it.
@@ -983,7 +984,7 @@ class _LayerRow(TextBox):
     row: Row = field(kw_only=True)
     whole: Row = field(kw_only=True)  # the row as typed, of which `row` is a stretch, or all of it
     # It reads another way than the print: sideways, or upside down, as text typed upright does on a page
-    # that was turned round to be read.
+    # that was turned round to be read, unless it was typed upside down too, to read with the print.
     another_way: bool = field(kw_only=True)
 
     @classmethod
@@ -991,7 +992,7 @@ class _LayerRow(TextBox):
         box = (on_image.x0 / scale, on_image.y0 / scale, on_image.x1 / scale, on_image.y1 / scale)
         # A single upright character is twice as tall as wide too, but not twice as tall as its font.
         sideways = on_image.y1 - on_image.y0 >= _TALL * max(on_image.x1 - on_image.x0, row.size)
-        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, another_way=sideways or turn == 180)
+        return cls(row.text, box, 1.0, marks=row.marks, row=row, whole=whole, another_way=sideways or row.upside_down != (turn == 180))
 
 
 def _as_typed(rows: Sequence[_LayerRow]) -> list[list[_LayerRow]]:
@@ -1003,8 +1004,8 @@ def _as_typed(rows: Sequence[_LayerRow]) -> list[list[_LayerRow]]:
 
 
 def _put_together(rows: Sequence[_LayerRow]) -> list[Row]:
-    """The text-layer rows that no print lies between the stretches of, whole again; and the stretches left
-    of any other, as where a table's cell holds one."""
+    """The text-layer rows on no printed line, whole again; and the stretches left of any other, as where a
+    table's cell holds one."""
     together: list[Row] = []
     for stretches in _as_typed(rows):
         whole = stretches[0].whole
@@ -1079,9 +1080,9 @@ def _row(line: list[TextBox], scale: float, size: float) -> Row:
 
 
 def _row_with_typed(line: list[TextBox], scale: float, size: float, moved: Callable[[Row], Row]) -> Row:
-    """The printed line as a row, any text typed on it parts of its own (see `Row.parts`). `moved` gives a
-    text-layer row as it lies on the page as read: it keeps its share of the page's height, as one on no
-    printed line does, while it is set among the print by where it lies on the image."""
+    """The printed line as a row, joined from its print and any text typed on it (see `Row.joined_from`).
+    `moved` gives a text-layer row as it lies on the page as read: it keeps its share of the page's height,
+    as one on no printed line does, while it is set among the print by where it lies on the image."""
     parts: list[Row] = []
     for _, boxes in groupby(line, key=lambda box: isinstance(box, _LayerRow)):
         run = list(boxes)

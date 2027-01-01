@@ -216,7 +216,13 @@ def _row(chars: list[_Char], marks: tuple[PlacedMark, ...]) -> Row:
         bold=all(char.bold for char in chars if not char.text.isspace()),
         marks=_stretches_on(text, placed, marks),
         stretches=tuple(_row(stretch, marks) for stretch in _set_apart(chars)),
+        upside_down=not chars[0].turn and _stands_on_its_head(chars[0]),
     )
+
+
+def _stands_on_its_head(char: _Char) -> bool:
+    foot, top = char.upright
+    return top[1] > foot[1]
 
 
 def _set_apart(chars: list[_Char]) -> list[list[_Char]]:

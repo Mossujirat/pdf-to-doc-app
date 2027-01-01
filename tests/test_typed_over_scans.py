@@ -364,15 +364,26 @@ def test_a_dash_after_an_answer_is_no_list_marker() -> None:
     assert page_read([Styled("-ผู้จัดการ", x=LEFT + FONT_SIZE / 2 * 11, y=TOP), *UNDER], [typed_in(line, "สมชาย ใจดี")], [line, *UNDER]).startswith(line)
 
 
-def test_a_note_typed_on_an_upside_down_page_joins_no_line() -> None:
+def test_text_typed_upright_on_an_upside_down_page_joins_no_line() -> None:
     # It reads the other way round from the last line, whose end it lies beside, and is at the page's top.
     lines = [Styled(CLAUSES[0], y=300), Styled(CLAUSES[1], y=642)]
-    note = Styled("รับแล้ว", x=30, y=210)
-    source = pdf(Scan(lines, overlay=[note], dpi=50, upside_down=True))
+    received = Styled("รับแล้ว", x=30, y=210)
+    source = pdf(Scan(lines, overlay=[received], dpi=50, upside_down=True))
 
     [page] = page_texts(convert(source, ocr=FakeEngine(UpsideDown(lines))).output.decode("utf-8"))
 
-    assert page.split("\n\n") == [note.text, *CLAUSES]
+    assert page.split("\n\n") == [received.text, *CLAUSES]
+
+
+def test_an_answer_typed_to_read_with_an_upside_down_page_stays_on_its_line() -> None:
+    label = Styled(LABEL, y=200)
+    doc = pymupdf.open(stream=pdf(Scan([label, *UNDER], dpi=50, upside_down=True)), filetype="pdf")
+    width, height = doc[0].rect.br
+    doc[0].insert_text((width - 250, height - 200), "Somchai Jaidee", fontsize=16, fontname="helv", rotate=180)
+
+    [page] = page_texts(convert(doc.tobytes(), ocr=FakeEngine(UpsideDown([label, *UNDER]))).output.decode("utf-8"))
+
+    assert page.split("\n\n") == [f"{LABEL} Somchai Jaidee", *CLAUSES]
 
 
 def test_a_numbered_item_with_text_typed_far_along_its_line_stays_a_list_item() -> None:
