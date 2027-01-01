@@ -77,7 +77,7 @@ Headers, footers and page numbers that repeat across pages and are not part of t
 _Avoid_: running header (when meaning all of these)
 
 **OCR page**:
-A page whose text must be read from its image, because its body has no text layer (a scan, unless images are kept) or its text layer cannot be trusted. A page whose text layer cannot be trusted is read with OCR even when images are kept, unless it is a scan.
+A page whose text must be read from its image, because its body has no text layer, or one that leaves out print the page shows, such as the labels of a scanned form with typed answers (a scan, unless images are kept), or its text layer cannot be trusted. A page whose text layer cannot be trusted is read with OCR even when images are kept, unless it is a scan.
 _Avoid_: scanned page (a page with an untrustworthy text layer is not a scan but is still an OCR page)
 
 **Scan**:
