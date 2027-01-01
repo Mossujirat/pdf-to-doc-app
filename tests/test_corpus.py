@@ -1,6 +1,7 @@
 """The committed synthetic corpus: reproducible, up to date, and free of broken text."""
 
 import itertools
+import re
 from pathlib import Path
 from typing import get_args
 
@@ -74,6 +75,26 @@ def test_a_contracts_list_items_stay_apart_and_a_wrapped_reference_joins_its_sen
 
     [page] = markdown_page_texts(markdown)
     assert page == (SYNTHETIC / "clause-references" / reference_file_name(1)).read_text(encoding="utf-8-sig").strip()
+
+
+def test_the_marks_and_notes_of_a_text_page_come_out_where_its_reference_text_has_them() -> None:
+    # The harness looks past marks and note places, so the page is compared whole.
+    markdown = convert((SYNTHETIC / "marks-and-notes.pdf").read_bytes(), ocr=BlankEngine()).output.decode("utf-8")
+
+    page = markdown_page_texts(markdown)[0]
+    assert page == (SYNTHETIC / "marks-and-notes" / reference_file_name(1)).read_text(encoding="utf-8-sig").strip()
+
+
+@pytest.mark.ocr
+def test_the_marks_and_notes_of_a_scan_come_out_where_its_reference_text_has_them() -> None:
+    result = convert((SYNTHETIC / "marks-and-notes.pdf").read_bytes())
+
+    page = markdown_page_texts(result.output.decode("utf-8"))[1]
+    reference = (SYNTHETIC / "marks-and-notes" / reference_file_name(2)).read_text(encoding="utf-8-sig")
+    marked = re.compile(r"==.+?==|~~.+?~~|<u>.+?</u>|\[โน้ต: .+?\]")
+    assert marked.findall(page) == marked.findall(reference)
+    assert score_page(page, reference).cer < OCR_PAGE_MAX_CER
+    assert result.summary.pages[1].marks_over_no_text == 0
 
 
 @pytest.mark.ocr

@@ -16,7 +16,7 @@ from pdf_to_doc.intake import MAX_BYTES, MAX_PAGES, PasswordRequired
 from pdf_to_doc.model import IncompleteTable, Placeholder
 from pdf_to_doc.progress import Stage
 from pdf_to_doc.refusals import refusal_message, too_large_unmeasured
-from pdf_to_doc.summary import PageSummary
+from pdf_to_doc.summary import MARK_NAMES, PageSummary
 from pdf_to_doc.validation import MIN_DICTIONARY_SHARE, MIN_WORDS_TO_JUDGE
 from pdf_to_doc.web.bot_check import ACTION, SCRIPT
 from pdf_to_doc.web.conversions import Conversion
@@ -184,9 +184,11 @@ def _inside(kept: int) -> str:
 <p>หน้าที่ไม่มีข้อความให้อ่าน เช่น หน้าสแกน หรือตัวอักษรที่ถูกวาดเป็นเส้น และหน้าที่ข้อความในไฟล์ผิด
 อ่านด้วย OCR คือให้โปรแกรมอ่านตัวอักษรจากภาพของหน้า ซึ่งช้ากว่า</p>
 <p>ถ้าเลือกเก็บหน้าสแกนเป็นภาพ หน้าสแกนจะไม่ถูกอ่านด้วย OCR แต่อยู่ใน DOCX เป็นภาพเต็มหน้าเหมือนต้นฉบับ
-รวมไฮไลต์และโน้ตที่เขียนไว้ ส่วน Markdown ได้ป้าย <span class="nowrap">[{Placeholder("scan").name}]</span>
-ตามด้วยข้อความในไฟล์บนหน้านั้นที่เชื่อถือได้ ถ้ามี เช่น โน้ตที่พิมพ์ไว้
-หน้าที่ตัวอักษรถูกวาดเป็นเส้น และหน้าที่ไม่ใช่หน้าสแกนแต่ข้อความในไฟล์ผิด ยังอ่านด้วย OCR</p>
+รวมไฮไลต์และข้อความที่พิมพ์เพิ่มไว้บนหน้า ส่วน Markdown ได้ป้าย <span class="nowrap">[{Placeholder("scan").name}]</span>
+ตามด้วยข้อความในไฟล์บนหน้านั้นที่เชื่อถือได้ ถ้ามี เช่น ข้อความที่พิมพ์เพิ่มไว้
+โน้ตที่แปะไว้เห็นในภาพเป็นแค่ไอคอน ข้อความของโน้ตจึงอยู่ต่อจากหน้านั้น ทั้งใน DOCX และ Markdown
+ส่วนไฮไลต์บนภาพสแกนเห็นได้ใน DOCX เท่านั้น</p>
+<p>หน้าที่ตัวอักษรถูกวาดเป็นเส้น และหน้าที่ไม่ใช่หน้าสแกนแต่ข้อความในไฟล์ผิด ยังอ่านด้วย OCR</p>
 </div>
 <figure class="picture">
 <div class="sheets">
@@ -298,6 +300,34 @@ def _inside(kept: int) -> str:
 </div>
 </div>
 <figcaption class="example-note">คำที่ OCR อ่านได้ไม่แน่ใจ ถูกครอบด้วย &lt;mark&gt; ใน Markdown และไฮไลต์สีเหลืองใน DOCX</figcaption>
+</figure>
+</div>
+
+<div class="inside-row">
+<div class="inside-text">
+<h3>เก็บเครื่องหมายและโน้ตที่มีคนเพิ่มไว้ใน PDF</h3>
+<p>ไฮไลต์ ขีดเส้นใต้ และขีดฆ่า ที่มีคนทำไว้ด้วยโปรแกรม PDF อยู่บนข้อความเดิมในทั้งสองไฟล์
+ไฮไลต์ทุกสีเป็นสีเขียวใน DOCX ยกเว้นคำที่ OCR ไม่แน่ใจ ซึ่งเป็นสีเหลืองเพื่อเตือนให้ตรวจ</p>
+<p>ข้อความในโน้ต และความเห็นที่เขียนไว้บนไฮไลต์หรือรูปที่วาด แสดงเป็น <span class="nowrap">[โน้ต: …]</span>
+ต่อจากย่อหน้าที่โน้ตอยู่ข้างๆ หรือท้ายช่องของตาราง โดยไม่บอกชื่อคนเขียนและวันที่</p>
+<p>สรุปที่ต้นไฟล์บอกว่ามีกี่จุด อยู่หน้าไหน และเตือนให้ตรวจกับต้นฉบับ ถ้าเครื่องหมายไม่ได้อยู่บนข้อความใดในผลลัพธ์</p>
+<p>ไฮไลต์ที่ติดมากับหน้ากระดาษ เช่น ระบายด้วยปากกาก่อนสแกน หรือทำใน Word ก่อนบันทึกเป็น PDF
+รวมถึงไฮไลต์และความเห็นในไฟล์ Word ที่ส่งมา ยังไม่ออกมาในข้อความ</p>
+</div>
+<figure class="picture">
+<div class="outputs">
+<div class="output">
+<p class="example-label">Markdown</p>
+<p><code>ส่งงานภายใน ==เจ็ดวัน== รับค่าจ้าง &lt;u&gt;30,000 บาท&lt;/u&gt; เป็น ~~เงินสด~~</code></p>
+<p><code>[โน้ต: ขอเพิ่มเป็นสิบห้าวันได้ไหม]</code></p>
+</div>
+<div class="output">
+<p class="example-label">DOCX</p>
+<p>ส่งงานภายใน <mark class="passage">เจ็ดวัน</mark> รับค่าจ้าง <u>30,000 บาท</u> เป็น <s>เงินสด</s></p>
+<p>[โน้ต: ขอเพิ่มเป็นสิบห้าวันได้ไหม]</p>
+</div>
+</div>
+<figcaption class="example-note">ไฮไลต์ ขีดเส้นใต้ ขีดฆ่า และโน้ตหนึ่งใบที่เขียนไว้บนไฮไลต์</figcaption>
 </figure>
 </div>
 
@@ -623,25 +653,33 @@ def _what_became_of_it(conversion: Conversion) -> str:
 
 def _page_rows(conversion: Conversion) -> str:
     """A finished conversion's pages: how each was read, or that it was kept as an image, and what
-    on it the visitor should check. A page with uncertain text or an incomplete table is tagged to
-    check, as the summary's headline says. Tables on OCR pages are noted apart from placeholders."""
+    on it the visitor should check. A page with uncertain text, an incomplete table or a mark
+    over no text is tagged to check, as the summary's headline says. Tables on OCR pages are noted
+    apart from placeholders. Marks over text and notes are noted, but give nothing to check."""
     assert conversion.summary is not None
     rows = []
     for page in conversion.summary.pages:
         read = {"text": "ข้อความในไฟล์", "ocr": "อ่านด้วย OCR", "kept": "เก็บเป็นภาพ"}[page.kind]
-        notes = []
+        remarks = []
         if page.untrusted_text_layer:
             # A kept page's untrusted text layer is dropped; any other page's is read again with OCR.
-            notes.append(f"ข้อความในไฟล์ผิด {'จึงไม่ได้นำมาใช้' if page.kind == 'kept' else 'จึงอ่านด้วย OCR'}")
+            remarks.append(f"ข้อความในไฟล์ผิด {'จึงไม่ได้นำมาใช้' if page.kind == 'kept' else 'จึงอ่านด้วย OCR'}")
         if page.uncertain:
-            notes.append(f"ไม่แน่ใจ {page.uncertain} จุด")
+            remarks.append(f"ไม่แน่ใจ {page.uncertain} จุด")
         if page.tables:
-            notes.append(f"ตาราง {page.tables}")
+            remarks.append(f"ตาราง {page.tables}")
         if page.incomplete_tables:
-            notes.append(f"{IncompleteTable.name} {page.incomplete_tables}")
+            remarks.append(f"{IncompleteTable.name} {page.incomplete_tables}")
         for kind in dict.fromkeys(page.placeholders):
-            notes.append(f"{Placeholder(kind).name} {page.placeholders.count(kind)}")
-        noted = escape(" · ".join(notes)) if notes else '<span class="none">–</span>'
+            remarks.append(f"{Placeholder(kind).name} {page.placeholders.count(kind)}")
+        for mark, name in MARK_NAMES.items():
+            if count := page.marks(mark):
+                remarks.append(f"{name} {count}")
+        if page.marks_over_no_text:
+            remarks.append(f"เครื่องหมายไม่อยู่บนข้อความ {page.marks_over_no_text}")
+        if page.notes:
+            remarks.append(f"โน้ต {page.notes}")
+        noted = escape(" · ".join(remarks)) if remarks else '<span class="none">–</span>'
         if _to_check(page):
             noted = f'<span class="chip chip--warn">ตรวจ</span> {noted}'
         rows.append(f'<tr><th scope="row">หน้า {page.number}</th><td>{read}</td><td>{noted}</td></tr>')
@@ -650,7 +688,7 @@ def _page_rows(conversion: Conversion) -> str:
 
 def _to_check(page: PageSummary) -> bool:
     """Whether the visitor should check the page against the original."""
-    return bool(page.uncertain or page.incomplete_tables)
+    return bool(page.uncertain or page.incomplete_tables or page.marks_over_no_text)
 
 
 def _step_at(conversion: Conversion) -> str:

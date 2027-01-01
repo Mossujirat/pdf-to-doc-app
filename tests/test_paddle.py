@@ -9,11 +9,29 @@ import cv2
 import numpy as np
 import pymupdf
 import pytest
+from fake_ocr import scanned_askew
 from generate import BROKEN_RULE_PAGE, CRISP_PAGE, KAR_AS_KAM, LIGHT_RULE_PAGES, RULED_TABLE_PAGES, SCHEDULE_CHART_PAGE
 from markdown_reader import page_texts
-from pdf_builder import SARABUN, Drawn, Grid, Line, Picture, Scan, pdf, remapped
+from pdf_builder import (
+    SARABUN,
+    Cell,
+    Drawn,
+    Grid,
+    Line,
+    Picture,
+    Scan,
+    Spaced,
+    Stroke,
+    TextMark,
+    Turn,
+    drawn_over,
+    marked,
+    pdf,
+    remapped,
+)
 
 from pdf_to_doc import convert, paddle
+from pdf_to_doc.layout import turned_box
 from pdf_to_doc.ocr import LANGUAGES, PageImage, render
 from pdf_to_doc.ocr_models import models_folder
 from pdf_to_doc.paddle import PaddleOcrEngine
@@ -208,6 +226,65 @@ def test_no_corpus_scan_is_read_again_for_a_watermark_and_lost_lines_add_only_tw
         for box in boxes[len(first) :]
     ]
     assert added == [("rotated-text-pages", 1, "จำนวนเงิน"), ("schedule-chart", 2, "เก็บข้อมูลภาคสนาม")]
+
+
+# Marked passages (ticket 04 of highlights-and-notes)
+
+
+@pytest.mark.parametrize("passage", ["ดำเนินงาน", "ผู้ให้ทุน", "โครงการวิจัย", "Final report 2569", "มีอำนาจ", "รับรอง", "ภายใน"])
+def test_a_highlight_over_part_of_a_scanned_line_marks_the_right_words(passage: str) -> None:
+    # The last line's spaces are stretched, as in justified text, where the widths of its letters do not
+    # tell where its words lie.
+    stretched = Spaced(("ผู้รับทุน", "ส่งรายงาน", "ที่ผู้มีอำนาจ", "รับรองแล้ว", "ภายในสามสิบวัน"), gap=15)
+    lines: list[Line] = [*LINES[:2], "", "ผู้รับทุนส่ง Final report 2569 จำนวน 3 ชุด", "", stretched]
+    source = marked(pdf(Scan(lines, dpi=200, angle=0.4, noise=6, seed=1)), TextMark("highlight", drawn_over(lines, passage)))
+
+    [page] = page_texts(convert(source).output.decode("utf-8"))
+
+    assert f"=={passage}==" in page
+    assert page.count("==") == 2
+
+
+@pytest.mark.parametrize("angle", [-3.0, 3.0])
+def test_a_highlight_on_a_page_scanned_askew_marks_the_right_words(angle: float) -> None:
+    # The engine straightens its boxes, which at a page's sides then lie most of a line from what is printed there.
+    lines: list[Line] = [*LINES]
+    [(x0, y0, x1, y1)] = drawn_over(lines, "ผู้ให้ทุนจะ")
+    stroke = tuple(scanned_askew((x, (y0 + y1) / 2 + 2), angle, (595, 842)) for x in (x0, x1))
+    source = marked(pdf(Scan(lines, dpi=200, angle=angle, noise=6, seed=1)), Stroke(stroke, width=12))
+
+    [page] = page_texts(convert(source).output.decode("utf-8"))
+
+    assert "==ผู้ให้ทุนจะ==" in page
+    assert page.count("==") == 2
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_a_highlight_on_a_page_scanned_sideways_marks_the_right_words(turn: Literal[90, 270]) -> None:
+    lines: list[Line] = [*LINES]
+    boxes = tuple(turned_box(box, 360 - turn, 842, 595) for box in drawn_over(lines, "ของงานที่ได้รับ"))
+    source = marked(pdf(Scan(lines, dpi=200, noise=6, seed=1, sideways=turn)), TextMark("highlight", boxes))
+
+    [page] = page_texts(convert(source).output.decode("utf-8"))
+
+    assert "==ของงานที่ได้รับ==" in page
+    assert page.count("==") == 2
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_a_highlight_in_a_scanned_tables_sideways_header_marks_the_right_words(turn: Turn) -> None:
+    header = (Cell("งบบุคลากรของโครงการ", turn=turn), Cell("ค่าใช้สอยทั่วไป", turn=turn))
+    lines: list[Line] = [*LINES[:2], "", Grid((("ปี", *header), ("2568", "120", "35"), ("2569", "240", "70")), widths=(80, 80, 80))]
+    source = marked(
+        pdf(Scan(lines, dpi=200, noise=6, seed=1)),
+        TextMark("highlight", drawn_over(lines, "บุคลากร")),
+        TextMark("strikeout", drawn_over(lines, "240")),
+    )
+
+    [page] = page_texts(convert(source).output.decode("utf-8"))
+
+    assert "| งบ==บุคลากร==ของโครงการ | ค่าใช้สอยทั่วไป |" in page
+    assert "| 2569 | ~~240~~ | 70 |" in page
 
 
 # How much the engine blurs a scan under such a pattern before reading it again.

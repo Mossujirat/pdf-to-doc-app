@@ -127,6 +127,7 @@ Safety and quality
 - **Text pages:** by character, whose places the text layer gives. A Thai vowel or tone mark goes with the consonant it belongs to. Spaces at the ends of a marked stretch are left out.
 - **OCR pages:** by whole words, rounded outwards. Words are found as the uncertain text rules find them.
   - The converter now takes from OCR only the box of each piece of text. **Measure first** whether PaddleOCR's word boxes (`return_word_box`) are good enough on Thai, and what they cost in time. If they are not, estimate each word's place along the box from the widths of its characters.
+  - **Settled by ticket 03:** PaddleOCR's word boxes take a whole Thai line for one word, but the recogniser knows where along the line it read each character. Those places are used, and a word is marked when a mark covers a third of its width. The widths are for an engine that gives no places.
   - If the engine gives word places, they are an optional part of what the existing OCR interface returns. An engine without them still works.
   - Text from the text layer on an OCR page, such as typed text, is placed as on a text page.
 - **Marks travel with the text,** the way uncertain text does: from printed line or cell, through joining lines and repairing Thai, to positions in the block's text. They must never change how rows are grouped, joined, ordered or removed.
@@ -141,7 +142,7 @@ Safety and quality
 
 - **A comment on a mark** follows the block that holds the end of the passage.
 - **Any other note** follows the block it is beside: the one its icon is level with, in the same column. With none level with it, it follows the nearest one above, or comes first on the page if there is none.
-- **In a table,** it goes at the end of the cell it lies in or whose text it marks. In an incomplete table, it follows the whole table.
+- **In a table,** it goes at the end of the cell it lies in or whose text it marks. In an incomplete table, it follows the whole table, and so does a comment on a shape drawn round several rows of any table.
 - **Replies** follow the note they answer, oldest first, each as a note of its own.
 - **When the text it is beside is left out as page furniture,** the note still comes out, where that text would have been.
 - **Its text** goes through the same Thai repair as other text. Its line breaks become spaces, so that the label holds one line.
@@ -150,6 +151,7 @@ Safety and quality
 
 - **Markdown:**
   - Highlight, strikeout, underline and `<mark>` always nest, never cross. Where stretches overlap in part, the inner one is closed and opened again.
+  - From the outside in: `<u>`, `<mark>`, `==`, `~~`. By CommonMark's rules, `~~` between a Thai letter and the `<` of a tag opens nothing, and viewers that know `==` read it alike, so the tags go outside both (ticket 04).
   - Text escaping in tables is as it is today. A note in a cell comes after a `<br>`.
   - A literal `==` or `~~` in the original is not escaped, as no other Markdown is today.
 - **DOCX:**
@@ -166,6 +168,7 @@ Safety and quality
 - **The headline adds,** only for what the file has:
   - the number of highlights, underlines, strikeouts and notes, with their pages;
   - how the output marks each, in the outputs themselves, as it does for uncertain text;
+  - the kept pages that have marks, saying that those over the scan itself are not shown as text (ticket 06);
   - the number of marks that lie over no text in the output, with their pages, and advice to check the original. A picture may be under the mark, or a line that OCR missed.
 - **It counts marks as people made them:** a highlight over three lines is one.
 - **The sandbox sends the new counts only when they are not zero,** so that every other summary goes out as before. The web app checks them as whole numbers of zero or more, and takes no text.

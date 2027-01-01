@@ -1,5 +1,6 @@
 """Renders the document model as a Word file for editing, keeping its structure rather than its page
-layout. A page kept as an image is the exception: a Word page of its own, the image filling it."""
+layout. A page kept as an image is the exception: a Word page of its own, the image filling it, and
+after it a page for its notes, if it has any."""
 
 import io
 import re
@@ -28,10 +29,14 @@ from pdf_to_doc.model import (
     IncompleteTable,
     KeptImage,
     ListItem,
+    Mark,
+    MarkKind,
+    Note,
     Placeholder,
     Span,
     Table,
     TableCell,
+    marks_on,
     stretches,
     uncertain_text,
 )
@@ -50,6 +55,10 @@ _LARGEST_PAGE = Pt(LARGEST_PAGE)  # Word takes no page larger either way
 _A4_WIDTH, _A4_HEIGHT = Mm(210), Mm(297)
 _MARGIN = Cm(2.54)
 _TEXT_WIDTH, _TEXT_HEIGHT = Emu(_A4_WIDTH - 2 * _MARGIN), Emu(_A4_HEIGHT - 2 * _MARGIN)
+
+# How the summary says each kind of marked passage shows.
+_PASSAGES_MARKED_AS: dict[MarkKind, str] = {"highlight": "ไฮไลต์สีเขียว", "underline": "แสดงด้วยเส้นใต้", "strikeout": "แสดงด้วยเส้นขีดฆ่า"}
+_NOTES_MARKED_AS = f"แสดงเป็น {Note('…').label}"
 
 # A run of English: from a letter or digit to a letter or digit, holding ASCII spaces
 # and punctuation, typographic apostrophes and the en dash in between.
@@ -70,26 +79,26 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     a4 = deepcopy(section._sectPr)  # the section properties of every page not kept as an image
     summary_paragraph = word.add_paragraph()
     _add_text(summary_paragraph, "สรุปการแปลง", bold=True)
-    _add_text(summary_paragraph, f" {summary.headline(uncertain_marked_as='ไฮไลต์สีเหลือง')}")
+    _add_text(summary_paragraph, f" {summary.headline('ไฮไลต์สีเหลือง', _PASSAGES_MARKED_AS, _NOTES_MARKED_AS)}")
     writing = a4  # the properties of the section being written
     # The block written last, on this page or the one before, if nothing lies between: Word joins
     # tables that touch into one.
     touching: Block | None = None
-    for index, page in enumerate(document.pages):
-        kept = page.kept_image
-        # A kept page is a section of its own, and so are the other pages after it, back on A4.
+    for index, content in enumerate(_word_pages(document)):
+        kept = content if isinstance(content, KeptImage) else None
+        # A kept page's image is a section of its own, and so are the other pages after it, back on A4.
         # A section starts a new page, so its first paragraph needs no page break.
         new_section = kept is not None or writing is not a4
         if new_section:
             _end_section(word, writing)
             touching = None  # the section's end lies between
         writing = a4 if kept is None else _kept_page_section(a4, kept)
-        if kept is not None:
-            _add_page_image(word, kept, writing)
+        if isinstance(content, KeptImage):
+            _add_page_image(word, content, writing)
             continue
         first: WordParagraph | None = None
         previous: Block | None = None  # the block before on this page
-        for block in page.blocks:
+        for block in content:
             if isinstance(touching, Table) and isinstance(block, Table):
                 # Between pages, the paragraph between starts the page, so that it cannot fall onto
                 # a page of its own.
@@ -106,7 +115,7 @@ def render_docx(document: Document, summary: Summary) -> bytes:
         if new_section and first is None:
             word.add_paragraph()  # an empty page, so that the section holds something
         elif index > 0 and not new_section:
-            # Each page of the original starts a new page, at its own first paragraph. A page
+            # Each of these pages starts a new page, at its own first paragraph. A page
             # break in a paragraph of its own falls onto a page of its own when the page before
             # is full, and leaves that page blank. An empty page is an empty paragraph.
             (first or word.add_paragraph()).paragraph_format.page_break_before = True
@@ -117,6 +126,18 @@ def render_docx(document: Document, summary: Summary) -> bytes:
     buffer = io.BytesIO()
     word.save(buffer)
     return buffer.getvalue()
+
+
+def _word_pages(document: Document) -> Iterator[KeptImage | tuple[Block, ...]]:
+    """What starts a Word page of its own, in order: the blocks of each page of the original. A kept page
+    gives its image instead, which shows its text too, and then its notes, if it has any."""
+    for page in document.pages:
+        if page.kept_image is None:
+            yield page.blocks
+            continue
+        yield page.kept_image
+        if notes := tuple(block for block in page.blocks if isinstance(block, Note)):
+            yield notes
 
 
 def _end_section(word: WordDocument, properties: CT_SectPr) -> None:
@@ -164,6 +185,10 @@ def _add_block(word: WordDocument, block: Block, unmarked_list_id: int) -> WordP
         return label
     if isinstance(block, Placeholder) and block.image is not None:
         return _add_picture(word, block.image)
+    if isinstance(block, Note):
+        note = word.add_paragraph()
+        _add_text(note, block.label)
+        return note
     if isinstance(block, Heading):
         paragraph = word.add_paragraph(style=f"Heading {block.level}")
     elif isinstance(block, ListItem) and block.bulleted:
@@ -175,7 +200,7 @@ def _add_block(word: WordDocument, block: Block, unmarked_list_id: int) -> WordP
         numbering.get_or_add_numId().val = unmarked_list_id
     else:
         paragraph = word.add_paragraph()
-    _add_text(paragraph, block.text, uncertain=uncertain_text(block))
+    _add_text(paragraph, block.text, uncertain=uncertain_text(block), marks=marks_on(block))
     return paragraph
 
 
@@ -207,7 +232,10 @@ def _add_table(word: WordDocument, table: Table) -> WordTable:
         if cell.rowspan > 1 or cell.colspan > 1:
             last_row = min(row + cell.rowspan, len(table.rows)) - 1
             target = target.merge(word_table.cell(last_row, column + cell.colspan - 1))
-        _add_text(target.paragraphs[0], cell.text, uncertain=uncertain_text(cell))
+        paragraph = target.paragraphs[0]
+        _add_text(paragraph, cell.text, uncertain=uncertain_text(cell), marks=marks_on(cell))
+        for number, note in enumerate(cell.notes):
+            _add_text(paragraph, f"\n{note.label}" if number or cell.text else note.label)
     return word_table
 
 
@@ -281,20 +309,33 @@ def _set_font(run_properties: BaseOxmlElement, size: float) -> None:
         element.set(qn("w:val"), str(round(size * 2)))  # half-points
 
 
-def _add_text(paragraph: WordParagraph, text: str, *, bold: bool = False, uncertain: tuple[Span, ...] = ()) -> None:
+def _add_text(
+    paragraph: WordParagraph,
+    text: str,
+    *,
+    bold: bool = False,
+    uncertain: tuple[Span, ...] = (),
+    marks: tuple[Mark, ...] = (),
+) -> None:
     """Thai goes in runs marked complex script, so Word breaks its lines between words. English
     words get runs of their own without the mark, or Word would proof them as Thai. Uncertain
-    text is highlighted yellow."""
-    for highlighted, stretch in stretches(text, uncertain):
-        for latin, piece in _pieces(stretch):
+    text is highlighted yellow, also inside a highlighted passage, whose other text is green."""
+    for stretch in stretches(text, uncertain, marks):
+        for latin, piece in _pieces(stretch.text):
             run = paragraph.add_run(piece)
             if not latin and _THAI.search(piece):
                 run.font.complex_script = True
             if bold:
                 # Thai is drawn with the complex-script bold, other text with the plain one.
                 run.font.bold = run.font.cs_bold = True
-            if highlighted:
+            if stretch.uncertain:
                 run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+            elif "highlight" in stretch.marks:
+                run.font.highlight_color = WD_COLOR_INDEX.BRIGHT_GREEN
+            if "underline" in stretch.marks:
+                run.font.underline = True
+            if "strikeout" in stretch.marks:
+                run.font.strike = True
 
 
 def _pieces(text: str) -> list[tuple[bool, str]]:

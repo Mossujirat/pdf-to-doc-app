@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pdf_to_doc.look_alikes import ABBREVIATION
 from pdf_to_doc.misreads import misread_spans
-from pdf_to_doc.model import Span
+from pdf_to_doc.model import Span, merged, without_spaces
 from pdf_to_doc.thai import repair
 from pdf_to_doc.words import out_of_place_spans, unknown_word_spans
 
@@ -48,10 +48,10 @@ def uncertain_spans(
         if piece.confidence is None:
             continue
         if piece.confidence < LOW_CONFIDENCE:
-            spans.append(_trimmed(text, start, end))
+            spans.append(without_spaces(text, start, end))
         else:
             spans += [(max(word_start, start), min(word_end, end)) for word_start, word_end in doubtful if word_start < end and start < word_end]
-    return _merged(text, spans)
+    return merged(text, spans)
 
 
 def _places(text: str, pieces: Sequence[Piece]) -> list[Span]:
@@ -74,26 +74,3 @@ def _places(text: str, pieces: Sequence[Piece]) -> list[Span]:
             place = (places[-1][1] if places else 0, after)
         places.append(place)
     return places
-
-
-def _trimmed(text: str, start: int, end: int) -> Span:
-    """The span without the whitespace at either end."""
-    while start < end and text[start].isspace():
-        start += 1
-    while end > start and text[end - 1].isspace():
-        end -= 1
-    return start, end
-
-
-def _merged(text: str, spans: list[Span]) -> tuple[Span, ...]:
-    """The spans in order, empty ones dropped, and those that touch, overlap or lie only
-    spaces apart made one. A line break kept in a table's cell parts its items, so stretches
-    either side of it stay two."""
-    merged: list[Span] = []
-    for start, end in sorted(span for span in spans if span[0] < span[1]):
-        between = text[merged[-1][1] : start] if merged else ""
-        if merged and (start <= merged[-1][1] or (between.isspace() and "\n" not in between)):
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((start, end))
-    return tuple(merged)

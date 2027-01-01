@@ -13,6 +13,7 @@ colors:
   page: "#ffffff"
   warn-bg: "#fef3c7"
   warn-ink: "#7c4405"
+  passage: "#b8f2ae"
   danger: "#a8231a"
   scan: "#e3e8e6"
   scan-ink: "#9aa7a2"
@@ -195,6 +196,7 @@ One dark green on white, a pale green tint for "now", amber only for "check this
 ### Secondary
 - **Check Amber** (warn-bg #fef3c7 with warn-ink #7c4405): only the "ควรตรวจ" and "ตรวจ" chips for pages with uncertain text, as the converter's summary names them. A page whose own text was wrong, and so was read with OCR, says so in its note without the chip. 7.02:1.
 - **Delete Red** (danger, #a8231a): the delete button's text and hover border, and the wrong word "กำร" in the pictures. 7.19:1 on white, 6.67:1 on Soft Mist.
+- **Passage Green** (passage, #b8f2ae): only a highlighted passage as DOCX shows it, in the home page's picture. Word's own is a brighter green; this one is softened, as Check Amber softens its yellow. Ink on it is 13.05:1.
 
 ### Neutral
 - **Ink** (#14201c): all body text and headings. 16.76:1 on white, 15.55:1 on Soft Mist.
@@ -206,7 +208,7 @@ One dark green on white, a pale green tint for "now", amber only for "check this
 - Notes on the drop area use white at 88% opacity: 5.39:1 on Contract Green, 7.01:1 on hover.
 
 ### Named Rules
-**The One Green Rule.** Contract Green fills only the drop area, the single primary button on a page, the marks of a conversion's progress (finished steps, the current step's dot and the progress bar), and small markers (list bullets, the last stop of a file's route, the chosen option's radio). Every other green is a line, an icon or text.
+**The One Green Rule.** Contract Green fills only the drop area, the single primary button on a page, the marks of a conversion's progress (finished steps, the current step's dot and the progress bar), and small markers (list bullets, the last stop of a file's route, the chosen option's radio). Every other green is a line, an icon or text, but for Passage Green in its one picture.
 
 **The Amber Means Check Rule.** Amber appears only where text should be checked against the original: the chips for pages to check, and uncertain text as DOCX highlights it, in the home page's picture. It never decorates, warns about limits or marks errors of the service.
 
@@ -241,7 +243,7 @@ Fonts are self-hosted woff2 subsets in `static/fonts/` (Regular 400, Medium 500,
 ## Layout
 
 - **Container:** the top bar and `main` share a 72rem maximum, with side padding of the gutter (clamp(1rem, 3vw, 2rem)). `main` has clamp(2rem, 6vw, 4.5rem) above and clamp(3rem, 7vw, 5rem) below. The body is a column so short pages still push to full height.
-- **Home:** the hero and the upload form are centred columns of 46rem. The choice of what becomes of scans sits clamp(1.75rem, 4vw, 2.75rem) under the hero, the drop area 1rem under it, and the privacy line 1rem under that. Two parts follow, each clamp(4rem, 9vw, 6.5rem) below the last, under a centred Section headline: "แปลงอย่างไร", three steps side by side, and "ข้างในทำอะไรกับไฟล์ของคุณ", six rows each with its text on the left and its picture on the right (gap clamp(1.5rem, 5vw, 4rem)), the rows clamp(2rem, 5vw, 3.5rem) apart. On a phone the steps stack, and each row puts its text above its picture.
+- **Home:** the hero and the upload form are centred columns of 46rem. The choice of what becomes of scans sits clamp(1.75rem, 4vw, 2.75rem) under the hero, the drop area 1rem under it, and the privacy line 1rem under that. Two parts follow, each clamp(4rem, 9vw, 6.5rem) below the last, under a centred Section headline: "แปลงอย่างไร", three steps side by side, and "ข้างในทำอะไรกับไฟล์ของคุณ", eight rows each with its text on the left and its picture on the right (gap clamp(1.5rem, 5vw, 4rem)), the rows clamp(2rem, 5vw, 3.5rem) apart. On a phone the steps stack, and each row puts its text above its picture.
 - **Every other page:** one card, 44rem wide, centred, its contents a column with a 1.5rem gap. A page to read, the privacy policy, is the same card with a 0.75rem gap and `h2` sections.
 - **Every page** ends with the footer, pushed to the bottom of a short page.
 - **Rhythm:** gaps step through 0.25, 0.5, 0.75, 1, 1.5 and 1.75rem; inner padding uses 0.625 to 1rem. Responsive spacing uses `clamp()` rather than breakpoints.
@@ -299,6 +301,7 @@ Soft, generous rounding that grows with the size of the surface: 0.5rem miniatur
   - **The Thai repair:** the printed lines above (split by a dashed Hairline), an arrow pointing down, then the result in a green-bordered box.
   - **Structure kept:** a white card with a struck-out page number, a heading, a numbered list and placeholder chips.
   - **One document, two files:** a Markdown box with `<mark>` in monospace above a DOCX box with the same text highlighted in Check Amber.
+  - **Marks and notes:** the same two boxes, with a highlight in Passage Green, an underline, a strikethrough and a note.
   - **Where a file goes:** stops joined by a dotted Sage Line, each a ringed dot, the last one filled.
 
 ### Card

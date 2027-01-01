@@ -66,6 +66,8 @@ class Run:
     thai_size: float
     thai_bold: bool
     highlight: str | None  # the highlight colour, such as "yellow"
+    underline: bool = False
+    strikethrough: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,13 @@ def cells(table: Table) -> list[list[Cell]]:
     return rows
 
 
+def paragraphs(block: Block) -> list[Paragraph]:
+    """The paragraph itself, or those in a table's cells, row by row."""
+    if isinstance(block, Paragraph):
+        return [block]
+    return [paragraph for row in block._tbl.tr_lst for cell in row.tc_lst for paragraph in _Cell(cell, block).paragraphs]
+
+
 def block_text(block: Block) -> str:
     """A paragraph's text, or each cell of a table on a line of its own."""
     if isinstance(block, Paragraph):
@@ -177,6 +186,8 @@ def runs(paragraph: Paragraph) -> list[Run]:
                 thai_size=_size(levels, "w:szCs"),
                 thai_bold=_toggle(levels, "w:bCs"),
                 highlight=_value(levels, "w:highlight"),
+                underline=_value(levels, "w:u") not in (None, "none"),
+                strikethrough=_toggle(levels, "w:strike"),
             )
         )
     return looks

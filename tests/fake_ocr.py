@@ -8,9 +8,11 @@ from typing import ClassVar, Literal, NamedTuple
 
 from pdf_builder import FONT_SIZE, LINE_HEIGHT, TOP, CheckBox, Grid, Picture, Styled, Turn, laid_out_grid, laid_out_picture
 
-from pdf_to_doc.layout import Box, turned_box
+from pdf_to_doc.layout import Box, turned_box, turned_point
+from pdf_to_doc.marks import Point
 from pdf_to_doc.ocr import Language, PageImage, TextBox
 from pdf_to_doc.pictures import FoundPicture, PictureLabel
+from pdf_to_doc.word_places import LinePlace
 
 # How sure the engine is of a line, unless the line says otherwise.
 CONFIDENT = 0.99
@@ -109,16 +111,29 @@ class FakeEngine:
     A line set sideways on an upright page, a `Styled` one or one in a `Grid`'s cell, is read
     likewise: right as it stands when it runs down the page, and right when it runs up the page
     only once the page is turned. The texts it `misses` it finds only on a turned page.
+
+    Like PaddleOCR, it says where along each line its characters lie, all as wide as each other,
+    unless `tells_places` is off. On an askew page, it says so of the line as it lies on the image.
     """
 
     name = "fake"
 
-    def __init__(self, *pages: Sequence[Line] | Sideways | UpsideDown | Askew, misses: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        *pages: Sequence[Line] | Sideways | UpsideDown | Askew,
+        misses: Sequence[str] = (),
+        tells_places: bool = True,
+    ) -> None:
         self.pages = list(pages)
         self.misses = misses
+        self.tells_places = tells_places
         self.images: list[PageImage] = []  # every image it was asked to read
 
     def read(self, image: PageImage, languages: tuple[Language, ...]) -> tuple[TextBox, ...]:
+        boxes = self._read(image)
+        return boxes if self.tells_places else tuple(replace(box, place=None) for box in boxes)
+
+    def _read(self, image: PageImage) -> tuple[TextBox, ...]:
         shown = [seen for seen in self.images if seen.turn == 0]
         if image.turn == 0:
             shown.append(image)
@@ -148,6 +163,17 @@ class _Piece(NamedTuple):
     box: Box
     confidence: float
     turn: Turn = 0
+    padding: float = 0.0  # how far the box reaches past each end of the text, in pixels
+
+    @property
+    def place(self) -> LinePlace:
+        """Where its characters lie on the sheet, all as wide as each other."""
+        x0, y0, x1, y1 = self.box
+        across, down = (x0 + x1) / 2, (y0 + y1) / 2
+        start, end = {0: ((x0, down), (x1, down)), 90: ((across, y1), (across, y0)), 270: ((across, y0), (across, y1))}[self.turn]
+        padding = self.padding / math.dist(start, end)
+        count = len(self.text)
+        return LinePlace(start, end, tuple(padding + (1 - 2 * padding) * (at + 0.5) / count for at in range(count)))
 
 
 def _read(lines: Sequence[Line], off: int, image: PageImage) -> tuple[TextBox, ...]:
@@ -160,6 +186,7 @@ def _read(lines: Sequence[Line], off: int, image: PageImage) -> tuple[TextBox, .
             piece.text,
             turned_box(piece.box, off, *sheet),
             piece.confidence if (off - piece.turn) % 360 in (0, 90) else UPSIDE_DOWN,
+            piece.place.moved(lambda point: turned_point(point, off, *sheet)),
         )
         for piece in _laid_out(lines, image.dpi / 72)
     )
@@ -167,18 +194,52 @@ def _read(lines: Sequence[Line], off: int, image: PageImage) -> tuple[TextBox, .
 
 def _straightened(boxes: tuple[TextBox, ...], angle: float, image: PageImage) -> tuple[TextBox, ...]:
     """The boxes as an engine reads them on a page scanned `angle` degrees askew, once it has
-    straightened them (see `Askew`)."""
-    turn = math.radians(abs(angle))
-    width, height = image.width, image.height
-    shrunk = min(
-        width / (width * math.cos(turn) + height * math.sin(turn)),
-        height / (height * math.cos(turn) + width * math.sin(turn)),
+    straightened them (see `Askew`), each with its line where it lies on the image."""
+    size = image.width, image.height
+
+    def brought_in(box: Box) -> Box:
+        return (*_scanned(box[:2], angle, size, turn=0), *_scanned(box[2:], angle, size, turn=0))
+
+    return tuple(
+        replace(box, box=brought_in(box.box), place=box.place and box.place.moved(lambda point: scanned_askew(point, angle, size)))
+        for box in boxes
     )
 
-    def brought_in(x: float, y: float) -> tuple[float, float]:
-        return width / 2 + shrunk * (x - width / 2), height / 2 + shrunk * (y - height / 2)
 
-    return tuple(replace(box, box=(*brought_in(*box.box[:2]), *brought_in(*box.box[2:]))) for box in boxes)
+def scanned_askew(point: Point, angle: float, size: tuple[float, float]) -> Point:
+    """Where a point of an upright sheet lies on a page of that size once scanned `angle` degrees
+    askew: turned clockwise, then brought in as the image was shrunk to fit, about the centre."""
+    return _scanned(point, angle, size, turn=angle)
+
+
+def _scanned(point: Point, angle: float, size: tuple[float, float], *, turn: float) -> Point:
+    """The point turned `turn` degrees, and brought in as far as an image turned `angle` degrees was shrunk."""
+    width, height = size
+    slant, turned = math.radians(abs(angle)), math.radians(turn)
+    shrunk = min(
+        width / (width * math.cos(slant) + height * math.sin(slant)),
+        height / (height * math.cos(slant) + width * math.sin(slant)),
+    )
+    across, down = shrunk * (point[0] - width / 2), shrunk * (point[1] - height / 2)
+    return (
+        width / 2 + across * math.cos(turned) - down * math.sin(turned),
+        height / 2 + across * math.sin(turned) + down * math.cos(turned),
+    )
+
+
+def passage_box(lines: Sequence[Line], passage: str) -> Box:
+    """The box, in points on the upright sheet, that a reader who highlights the passage draws over it, as
+    tall as the engine's box, where the engine takes its characters to lie."""
+    [piece] = [piece for piece in _laid_out(lines, 1) if passage in piece.text]
+    x0, y0, x1, y1 = piece.box
+    before, after = piece.text.index(passage), piece.text.index(passage) + len(passage)
+    letter = ((x1 - x0 if piece.turn == 0 else y1 - y0) - 2 * piece.padding) / len(piece.text)
+    first, last = piece.padding + letter * before, piece.padding + letter * after
+    if piece.turn == 90:
+        return x0, y1 - last, x1, y1 - first
+    if piece.turn == 270:
+        return x0, y0 + first, x1, y0 + last
+    return x0 + first, y0, x0 + last, y1
 
 
 def _laid_out(lines: Sequence[Line], scale: float) -> list[_Piece]:
@@ -204,7 +265,7 @@ def _laid_out_with_pictures(lines: Sequence[Line], scale: float) -> tuple[list[_
             padding = DETECTOR_PADDING * FONT_SIZE
             for text in (text for cell in grid.cells for text in cell.texts):
                 box = _box(text.x, text.baseline, text.width, FONT_SIZE, scale, padding, text.turn)
-                boxes.append(_Piece(text.text, box, confidence, text.turn))
+                boxes.append(_Piece(text.text, box, confidence, text.turn, padding * scale))
             baseline = grid.next_baseline
             continue
         if isinstance(line, Picture):

@@ -142,6 +142,21 @@ def test_inline_markup_such_as_uncertain_text_marks_does_not_split_words() -> No
     assert score.broken.total == 0
 
 
+def test_the_markings_of_marked_passages_do_not_count_as_errors() -> None:
+    output = "ผู้รับจ้างต้อง==ส่งงาน ~~ภายใน<u>เจ็ด</u>วัน~~== และ==**รายงาน**==ทุก~~เดือน~~"
+
+    score = score_page(output=output, reference="ผู้รับจ้างต้องส่งงาน ภายในเจ็ดวัน และรายงานทุกเดือน")
+
+    assert score.edits == 0
+    assert score.broken.total == 0
+
+
+def test_equals_signs_and_tildes_that_wrap_no_text_are_text() -> None:
+    for text in ("ถ้า a == b และ c == d", "ความยาว ~~ 5 เมตร", "======", "รวม =====", "a ==b", "~~~~"):
+        assert score_page(output=text, reference="").characters == 0
+        assert score_page(output="", reference=text).characters == len(text)
+
+
 def test_angle_brackets_in_text_are_not_mistaken_for_markup() -> None:
     text = "ราคา <5 บาท และ >3 บาท"
 
@@ -176,6 +191,16 @@ def test_amounts_swapped_between_rows_are_out_of_place_though_every_character_is
     score = score_page(output=swapped, reference=PAYMENTS)
 
     assert (score.cells_right, score.cells) == (4, 6)
+
+
+def test_the_markings_of_marked_passages_leave_a_cell_in_place() -> None:
+    marked = PAYMENTS.replace("150,000", "==150,000==").replace("250,000", "~~250~~,==000==")
+    reference = PAYMENTS.replace("งวดที่", "a == b").replace("จำนวนเงิน", "~~")
+
+    score = score_page(output=marked.replace("งวดที่", "a == b").replace("จำนวนเงิน", "~~"), reference=reference)
+
+    assert (score.cells_right, score.cells) == (6, 6)
+    assert score_page(output=BUDGET.replace("งบประมาณ", "==งบ==ประมาณ"), reference=BUDGET).cells_right == 7
 
 
 def test_a_table_flattened_into_a_paragraph_has_no_cell_in_place() -> None:
@@ -244,3 +269,14 @@ def test_a_line_break_kept_in_a_cell_counts_the_same_on_both_sides() -> None:
 
     assert score_page(output=reference, reference=reference).cells_right == 4
     assert score_page(output=glued, reference=reference).cells_right == 3
+
+
+def test_highlights_that_close_and_open_again_at_a_tag_are_not_scored() -> None:
+    # As the converter writes a passage with uncertain text in it.
+    passage = "ต้อง==ส่ง==<mark>==งาน==</mark>==ภายใน==<u>~~เจ็ด~~</u>~~วัน~~"
+    table = f"<table><tr><td>{passage}</td><td>a == b</td></tr></table>"
+
+    score = score_page(output=f"{passage}\n\n{table}", reference="ต้องส่งงานภายในเจ็ดวัน\n\n| ต้องส่งงานภายในเจ็ดวัน | a == b |\n| --- | --- |")
+
+    assert score.edits == 0
+    assert (score.cells, score.cells_right) == (2, 2)

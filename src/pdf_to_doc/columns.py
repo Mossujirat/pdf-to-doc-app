@@ -119,17 +119,19 @@ def in_reading_order(page: PageRows) -> PageRows:
     rows keep that order. Some draw columns line by line across the page instead; where
     they do, the rows are taken column by column, as on an OCR page (see
     `reading_parts`), measured in the page's median row height. Each column then
-    starts a paragraph or list item, as on an OCR page.
+    starts a paragraph or list item, as on an OCR page. Either way, each row says which
+    part it lies in.
     """
-    drawn = tuple(_Drawn(row.text, (row.x0, row.y0, row.x1, row.y1), order) for order, row in enumerate(page.rows))
+    drawn = tuple(_Drawn(row.text, row.box, order) for order, row in enumerate(page.rows))
     if len(drawn) < 2:
         return page
     parts = reading_parts(drawn, median(_height(box) for box in drawn))
     if not _drawn_across(parts):
-        return page
+        part_of = {box.order: number for number, part in enumerate(parts) for box in part}
+        return replace(page, rows=tuple(replace(row, part=part_of[order]) for order, row in enumerate(page.rows)))
     rows: list[Row] = []
-    for part in parts:
-        in_part = [page.rows[box.order] for box in sorted(part, key=lambda box: box.order)]
+    for number, part in enumerate(parts):
+        in_part = [replace(page.rows[box.order], part=number) for box in sorted(part, key=lambda box: box.order)]
         rows += [replace(in_part[0], starts_block=True), *in_part[1:]]
     return replace(page, rows=tuple(rows))
 
@@ -283,7 +285,7 @@ def _body_and_side_panel[P: Placed](columns: list[tuple[P, ...]]) -> bool:
                 _on_shared_baselines(panel_lines, body) < _OWN_ROWS
                 and _on_shared_baselines(body_lines, panel) < _OWN_ROWS
                 and not any(
-                    _on_one_baseline(start, other) for start in _block_starts(panel_lines) for other in _block_starts(body_lines)
+                    on_one_baseline(start, other) for start in _block_starts(panel_lines) for other in _block_starts(body_lines)
                 )
             )
     return False
@@ -299,10 +301,11 @@ def _block_starts[P: Placed](lines: list[list[P]]) -> list[P]:
 
 def _on_shared_baselines[P: Placed](lines: list[list[P]], beside: tuple[P, ...]) -> float:
     """The share of the lines that share a baseline with a box beside them."""
-    return sum(any(_on_one_baseline(line[0], box) for box in beside) for line in lines) / len(lines)
+    return sum(any(on_one_baseline(line[0], box) for box in beside) for line in lines) / len(lines)
 
 
-def _on_one_baseline(box: Placed, other: Placed) -> bool:
+def on_one_baseline(box: Placed, other: Placed) -> bool:
+    """Whether the two share a baseline, be they in two sizes of type."""
     return abs(_centre(box) - _centre(other)) <= _SAME_BASELINE * _height(box)
 
 
@@ -387,11 +390,16 @@ def printed_lines[P: Placed](boxes: tuple[P, ...]) -> list[list[P]]:
     """Boxes grouped into printed lines, top to bottom, each line left to right."""
     lines: list[list[P]] = []
     for box in sorted((box for box in boxes if box.text.strip()), key=_centre):
-        if lines and abs(_centre(box) - _centre(lines[-1][0])) <= _SAME_LINE * _height(lines[-1][0]):
+        if lines and on_the_line_of(lines[-1], box):
             lines[-1].append(box)
         else:
             lines.append([box])
     return [sorted(line, key=lambda box: box.box[0]) for line in lines]
+
+
+def on_the_line_of[P: Placed](line: list[P], box: Placed) -> bool:
+    """Whether the box sits on the printed line, as its first box tells."""
+    return abs(_centre(box) - _centre(line[0])) <= _SAME_LINE * _height(line[0])
 
 
 def _centre(box: Placed) -> float:

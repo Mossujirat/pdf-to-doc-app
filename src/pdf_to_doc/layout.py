@@ -4,7 +4,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from functools import cache
 from itertools import islice
@@ -12,6 +12,7 @@ from math import ceil
 from statistics import median
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
+from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point, marks_in_block
 from pdf_to_doc.model import (
     DEEPEST_HEADING,
     FILLED_CELL,
@@ -20,6 +21,9 @@ from pdf_to_doc.model import (
     IncompleteTable,
     KeptImage,
     ListItem,
+    Mark,
+    MarkKind,
+    Note,
     PageKind,
     Paragraph,
     Placeholder,
@@ -27,6 +31,7 @@ from pdf_to_doc.model import (
     Table,
     TableCell,
 )
+from pdf_to_doc.notes import PlacedBlock, PlacedCell, PlacedNote, down_the_page, with_notes
 from pdf_to_doc.thai import DIGITS, MARK, THAI_CONSONANT, THAI_LETTER, THAI_WORD_START, join_lines, repair
 from pdf_to_doc.uncertain import LOW_CONFIDENCE, Piece, uncertain_spans
 from pdf_to_doc.words import first_word
@@ -208,6 +213,17 @@ class Row:
     # Sideways text set among rows it may lie beside: a paragraph of its own, no part of any of them.
     # One whose middle lies beside a paragraph's later lines comes after it.
     stands_apart: bool = False
+    marks: tuple[MarkedStretch, ...] = ()  # where marked passages lie on its text
+    # Which of the parts of the page, read one after the other, it lies in (see `columns.reading_parts`).
+    # It only tells which column a note lies in, so it makes no row differ from another.
+    part: int = field(default=0, compare=False)
+    # A row from the text layer in the stretches that wide spaces set apart, each a row of its own, where
+    # it has such spaces: typed over a scan, they can lie on print that shows between its words.
+    stretches: tuple["Row", ...] = field(default=(), compare=False)
+
+    @property
+    def box(self) -> Box:
+        return self.x0, self.y0, self.x1, self.y1
 
 
 def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
@@ -221,6 +237,12 @@ def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
     if turn == 270:
         return y0, width - x1, y1, width - x0
     return box
+
+
+def turned_point(point: Point, turn: int, width: float, height: float) -> Point:
+    """Where a point lies once the page or image is turned, as for `turned_box`."""
+    x, y, _, _ = turned_box((*point, *point), turn, width, height)
+    return x, y
 
 
 def turned_to_read(box: Box, turn: int) -> Box:
@@ -254,6 +276,7 @@ class CellLine:
     # What the line was read from, as a row's pieces: empty on a text page, whose text layer holds it.
     pieces: tuple[Piece, ...] = ()
     turn: int = 0  # how far a reader turns the page clockwise to read it: 90 or 270 for sideways text
+    marks: tuple[MarkedStretch, ...] = ()  # where marked passages lie on its text
 
 
 @dataclass(frozen=True)
@@ -320,12 +343,44 @@ class PageRows:
     tables: tuple[PlacedTable, ...] = ()
     incomplete_tables: tuple[PlacedIncompleteTable, ...] = ()  # on OCR pages only
     images: tuple[PlacedImage, ...] = ()
+    marks: tuple[PlacedMark, ...] = ()  # what someone marked on the page
+    notes: tuple[PlacedNote, ...] = ()  # what someone wrote about it
     # On an OCR page the font size is estimated, so it cannot tell headings apart.
     kind: PageKind = "text"
 
+    def without_notes_repeating_passages(self) -> "PageRows":
+        """The page without the notes that say only what the passages they are on say, spaces aside, as
+        some programs copy the marked text into the note. The replies to them stay."""
+        if not any(note.mark for note in self.notes):
+            return self
+        passages: dict[PlacedMark, str] = {}
+        lines: tuple[Row | CellLine, ...] = (
+            *self.rows,
+            *(line for table in self.tables for row in table.rows for cell in row for line in cell.lines),
+            *(row for table in self.incomplete_tables for row in table.rows),
+        )
+        for line in lines:
+            for stretch in line.marks:
+                passages[stretch.mark] = passages.get(stretch.mark, "") + line.text[stretch.start : stretch.end]
 
-def page_blocks(pages: list[PageRows]) -> list[tuple[Block, ...]]:
-    """The blocks of each page: page furniture removed, rows grouped into headings,
+        def repeats(note: PlacedNote) -> bool:
+            passage = passages.get(note.mark, "") if note.mark and not note.reply else ""
+            return bool(passage) and "".join(repair(passage).split()) == "".join(note.text.split())
+
+        return replace(self, notes=tuple(note for note in self.notes if not repeats(note)))
+
+
+@dataclass(frozen=True)
+class PageContent:
+    """What the outputs give for a page."""
+
+    blocks: tuple[Block, ...]  # the page's notes among them
+    marks: tuple[MarkKind, ...]  # the kind of each mark that shows on the blocks' text, or in a kept page's image
+    marks_over_no_text: int  # how many marks show in neither
+
+
+def page_content(pages: list[PageRows]) -> list[PageContent]:
+    """The content of each page: page furniture removed, rows grouped into headings,
     list items and paragraphs. Headings come from text pages only."""
     pages = remove_page_furniture([replace(page, rows=join_on_baselines(page.rows)) for page in pages])
     line_gap = _usual_line_gap(pages)
@@ -350,30 +405,54 @@ def _texts(page: PageRows) -> Iterator[str]:
 
 def _in_reading_order(
     groups: list[list[Row]], page: PageRows, levels: dict[float, int], misread_abbreviations: Set[str]
-) -> tuple[Block, ...]:
+) -> PageContent:
     """The page's blocks, with each image placed before the first text that starts below it, and
-    each table, incomplete ones too, in the text of its own column (see `_table_place`). `misread_abbreviations`
-    are uncertain text wherever OCR read them."""
-    placed: list[tuple[int, float, Block]] = [
-        (_table_place(table, groups), table.top, _table(table, misread_abbreviations)) for table in page.tables
-    ]
-    placed += [
-        (_table_place(table, groups), table.top, _incomplete_table(table, misread_abbreviations))
-        for table in page.incomplete_tables
-    ]
-    placed += [
-        (_place(image.top, groups), image.top, placeholder)
-        for image in page.images
-        if (placeholder := _placeholder(image, page))
-    ]
+    each table, incomplete ones too, in the text of its own column (see `_table_place`), and each note
+    beside what it is about (see `notes.with_notes`). `misread_abbreviations` are uncertain text
+    wherever OCR read them."""
+    placed: list[tuple[int, float, PlacedBlock]] = []
+    for table in page.tables:
+        box = table.x0, table.top, table.x1, table.bottom
+        cells = _table(table, misread_abbreviations)
+        as_read = Table(rows=tuple(tuple(each.cell for each in row) for row in cells))
+        marks = {mark for row in cells for each in row for mark in each.marks}
+        placed.append((_table_place(table, groups), table.top, PlacedBlock(as_read, box, box, marks, cells)))
+    for incomplete in page.incomplete_tables:
+        box = incomplete.x0, incomplete.top, incomplete.x1, incomplete.bottom
+        printed, marks_on_rows = _incomplete_table(incomplete, misread_abbreviations)
+        placed.append((_table_place(incomplete, groups), incomplete.top, PlacedBlock(printed, box, box, marks_on_rows)))
+    for image in page.images:
+        if placeholder := _placeholder(image, page):
+            box = image.x0, image.top, image.x1, image.bottom
+            placed.append((_place(image.top, groups), image.top, PlacedBlock(placeholder, box, box)))
     placed.sort(key=lambda item: item[:2])
-    blocks: list[Block] = []
+    parts: dict[int, list[Row]] = {}
+    for row in (row for group in groups for row in group):
+        parts.setdefault(row.part, []).append(row)
+    columns = {part: _around(rows) for part, rows in parts.items()}
+    blocks: list[PlacedBlock] = []
     for index, group in enumerate(groups):
         while placed and placed[0][0] <= index:
             blocks.append(placed.pop(0)[2])
-        blocks.append(_block(group, levels, misread_abbreviations))
+        block, marks_on_block = _block(group, levels, misread_abbreviations)
+        blocks.append(PlacedBlock(block, _around(group), columns[group[0].part], marks_on_block))
     blocks.extend(block for *_, block in placed)
-    return tuple(blocks)
+    if page.kind == "kept":
+        # Its image shows every mark, but of its notes only the icons. They come after all the text, not
+        # among it, as the DOCX gives them alone.
+        text = [each.block for each in blocks]
+        notes = [Note(each.text) for each in down_the_page(page.notes)]
+        return PageContent((*text, *notes), tuple(mark.kind for mark in page.marks), 0)
+    shown = {mark for block in blocks for mark in block.marks}
+    return PageContent(
+        with_notes(blocks, page.notes, list(columns.values())),
+        tuple(mark.kind for mark in sorted(shown, key=lambda mark: mark.number)),
+        sum(mark not in shown for mark in page.marks),
+    )
+
+
+def _around(rows: Sequence[Row]) -> Box:
+    return min(row.x0 for row in rows), min(row.y0 for row in rows), max(row.x1 for row in rows), max(row.y1 for row in rows)
 
 
 def _place(top: float, groups: list[list[Row]]) -> int:
@@ -458,28 +537,48 @@ def next_to(image: PlacedImage, row: Row, reach: float = 1.0) -> bool:
     return across and down
 
 
-def _table(placed: PlacedTable, misread_abbreviations: Set[str]) -> Table:
-    """The table as a reader takes it: items stacked in a row's cells that line up across them
-    are sub-rows, and each cell's printed lines are joined into its items. What OCR read in a
-    cell can be uncertain, as in a paragraph."""
-    rows = _with_sub_rows(placed.rows)
-    return Table(rows=tuple(tuple(_table_cell(cell, misread_abbreviations) for cell in row) for row in rows))
+def _table(placed: PlacedTable, misread_abbreviations: Set[str]) -> tuple[tuple[PlacedCell, ...], ...]:
+    """The table's rows as a reader takes them, each cell with where it lies and the marks that show on
+    its text: items stacked in a row's cells that line up across them are sub-rows, and each cell's
+    printed lines are joined into its items. What OCR read in a cell can be uncertain, as in a paragraph."""
+
+    def as_read(raw: RawCell) -> PlacedCell:
+        cell, marks = _table_cell(raw, misread_abbreviations)
+        return PlacedCell(cell, raw.box, tuple(line.centre for line in raw.lines if not line.turn), marks)
+
+    return tuple(tuple(map(as_read, row)) for row in _with_sub_rows(placed.rows))
 
 
-def _incomplete_table(placed: PlacedIncompleteTable, misread_abbreviations: Set[str]) -> IncompleteTable:
-    """The incomplete table as a reader takes it: each printed line a paragraph of its own."""
-    texts = [(repair(row.text), row) for row in placed.rows]
-    return IncompleteTable(
-        rows=tuple(Paragraph(text, _uncertain(text, [row], misread_abbreviations)) for text, row in texts if text)
-    )
+def _incomplete_table(
+    placed: PlacedIncompleteTable, misread_abbreviations: Set[str]
+) -> tuple[IncompleteTable, Set[PlacedMark]]:
+    """The incomplete table as a reader takes it, each printed line a paragraph of its own, and the marks
+    that show on its text."""
+    rows: list[Paragraph] = []
+    shown: set[PlacedMark] = set()
+    for row in placed.rows:
+        if text := repair(row.text):
+            marks, shown_on_row = _marks(text, [row])
+            rows.append(Paragraph(text, _uncertain(text, [row], misread_abbreviations), marks))
+            shown |= shown_on_row
+    return IncompleteTable(rows=tuple(rows)), shown
 
 
-def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> TableCell:
+def _table_cell(cell: RawCell, misread_abbreviations: Set[str]) -> tuple[TableCell, Set[PlacedMark]]:
+    """The cell as a reader takes it, its items on lines of their own, and the marks that show on its text."""
     if cell.filled:
-        return TableCell(FILLED_CELL, cell.rowspan, cell.colspan)
-    text = _cell_text(cell)
+        return TableCell(FILLED_CELL, cell.rowspan, cell.colspan), frozenset()
+    text = ""
+    marks: list[Mark] = []
+    shown: set[PlacedMark] = set()
+    for item, lines in _cell_items(cell):
+        text += "\n" if text else ""
+        item_marks, shown_on_item = _marks(item, lines)
+        marks += [mark.moved(len(text)) for mark in item_marks]
+        shown |= shown_on_item
+        text += item
     uncertain = uncertain_spans(text, [piece for line in cell.lines for piece in line.pieces], misread_abbreviations)
-    return TableCell(text, cell.rowspan, cell.colspan, uncertain)
+    return TableCell(text, cell.rowspan, cell.colspan, uncertain, tuple(marks)), shown
 
 
 def _with_sub_rows(rows: tuple[tuple[RawCell, ...], ...]) -> list[list[RawCell]]:
@@ -527,16 +626,18 @@ def _lines_up(cell: RawCell, other: RawCell) -> bool:
     )
 
 
-def _cell_text(cell: RawCell) -> str:
-    """The cell's printed lines as a reader takes them: a line that wraps joins the next by the
-    Thai line rules, and a line that ends short of its cell ends an item, which keeps its break."""
-    items: list[list[str]] = []
+def _cell_items(cell: RawCell) -> list[tuple[str, list[CellLine]]]:
+    """The cell's printed lines as a reader takes them, each item's text with the lines it was made
+    of: a line that wraps joins the next by the Thai line rules, and a line that ends short of its
+    cell ends an item. An item without text is left out."""
+    items: list[list[CellLine]] = []
     for previous, line in zip((None, *cell.lines), cell.lines):
         if previous and _wraps(previous, line, cell):
-            items[-1].append(line.text)
+            items[-1].append(line)
         else:
-            items.append([line.text])
-    return "\n".join(text for text in (repair(join_lines(item)) for item in items) if text)
+            items.append([line])
+    texts = [(repair(join_lines([line.text for line in lines])), lines) for lines in items]
+    return [(text, lines) for text, lines in texts if text]
 
 
 def _wraps(line: CellLine, following: CellLine, cell: RawCell) -> bool:
@@ -587,9 +688,12 @@ def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
         previous = joined[-1] if joined else None
         apart = row.stands_apart or (previous is not None and previous.stands_apart)
         if previous and not apart and abs(row.y1 - previous.y1) <= _BASELINE_TOLERANCE * row.size and row.x0 >= previous.x1:
+            before = f"{previous.text.rstrip()} "
+            moved_by = len(before) - (len(row.text) - len(row.text.lstrip()))
             joined[-1] = replace(
                 previous,
-                text=f"{previous.text.rstrip()} {row.text.lstrip()}",
+                text=before + row.text.lstrip(),
+                marks=previous.marks + tuple(stretch.moved(moved_by) for stretch in row.marks),
                 x1=row.x1,
                 y0=min(previous.y0, row.y0),
                 y1=max(previous.y1, row.y1),
@@ -1267,22 +1371,40 @@ def _body_size(pages: list[PageRows]) -> float:
     return sizes.most_common(1)[0][0] if sizes else 0.0
 
 
-def _block(group: list[Row], levels: dict[float, int], misread_abbreviations: Set[str]) -> Block:
-    """A heading when short and larger than the body; a list item when it starts with a
+def _block(
+    group: list[Row], levels: dict[float, int], misread_abbreviations: Set[str]
+) -> tuple[Block, Set[PlacedMark]]:
+    """The block the group's rows make, and the marks that show on its text.
+
+    A heading when short and larger than the body; a list item when it starts with a
     number, letter or bullet; a heading again when short and all bold. A row set out in
     columns is a table row, never a list item or bold heading. Bold headings sit one
     level below the size-based ones."""
     text = repair(join_lines([row.text for row in group]))
     short = len(group) <= _HEADING_MAX_ROWS
+    heading: int | None = None
     if short and group[0].size in levels:
-        return Heading(level=min(levels[group[0].size], DEEPEST_HEADING), text=text)
-    if _starts_list_item(text) and not group[0].in_columns:
+        heading = levels[group[0].size]
+    elif _starts_list_item(text) and not group[0].in_columns:
         item = _BULLET_ITEM.sub("", text)
         uncertain = _uncertain(item, group, misread_abbreviations)
-        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=uncertain)
-    if short and all(row.bold and not row.in_columns for row in group):
-        return Heading(level=min(max(levels.values(), default=0) + 1, DEEPEST_HEADING), text=text)
-    return Paragraph(text, _uncertain(text, group, misread_abbreviations))
+        marks, shown = _marks(item, group, left_out=len(text) - len(item))
+        return ListItem(item, bulleted=bool(_BULLET_ITEM.match(text)), uncertain=uncertain, marks=marks), shown
+    elif short and all(row.bold and not row.in_columns for row in group):
+        heading = max(levels.values(), default=0) + 1
+    marks, shown = _marks(text, group)
+    if heading is not None:
+        return Heading(level=min(heading, DEEPEST_HEADING), text=text, marks=marks), shown
+    return Paragraph(text, _uncertain(text, group, misread_abbreviations), marks), shown
+
+
+def _marks(text: str, lines: Sequence[Row | CellLine], left_out: int = 0) -> tuple[tuple[Mark, ...], Set[PlacedMark]]:
+    """The marked passages in the text of a block, or of an item in a table's cell, made of the
+    printed lines, and the marks they come from (see `marks_in_block`)."""
+    if not any(line.marks for line in lines):
+        return (), frozenset()
+    found = marks_in_block(text, [(line.text, line.marks) for line in lines], left_out)
+    return tuple(Mark(mark.kind, *span) for mark, spans in found.items() for span in spans), found.keys()
 
 
 def _uncertain(text: str, group: list[Row], misread_abbreviations: Set[str]) -> tuple[Span, ...]:

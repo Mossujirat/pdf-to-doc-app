@@ -16,6 +16,7 @@ import word_builder as word
 from pdf_builder import (
     LINE_HEIGHT,
     NIRAMIT,
+    NO_VIEW,
     SARABUN,
     TOP,
     Cell,
@@ -23,13 +24,20 @@ from pdf_builder import (
     Drawn,
     Grid,
     Line,
+    Markup,
     Picture,
+    Reply,
     Rotated,
     Scan,
     Spaced,
+    Sticky,
+    Stroke,
     Styled,
+    TextMark,
     Turn,
+    drawn_over,
     laid_out_grid,
+    marked,
     pdf,
     remapped,
 )
@@ -47,6 +55,7 @@ DEGRADED = Path(__file__).parent / "degraded"
 class SyntheticPage:
     lines: Sequence[Line] | Scan | Rotated | Drawn
     reference: str
+    markup: tuple[Markup, ...] = ()  # what someone put on it in a PDF program
 
 
 @dataclass(frozen=True)
@@ -1522,6 +1531,143 @@ UPSIDE_DOWN_DOCUMENTS = (
     ),
 )
 
+# Passages someone marked in a PDF program, and notes they wrote there, on a text page and on a scan.
+MARKED_PAGE: list[Line] = [
+    Styled("ข้อตกลงเพิ่มเติม", size=18, bold=True),
+    *CLAUSES,
+    "",
+    "ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน",
+    "และรับเงินงวดสุดท้ายเป็นเงินสดหรือเงินโอน",
+    "",
+    Grid(rows=(("งวดที่", "จำนวนเงิน"), ("๑", "50,000"), ("๒", "30,000")), widths=(150, 200)),
+]
+MARKED_SCAN: list[Line] = [
+    "ผู้รับจ้างต้องส่งงานงวดแรกภายในเจ็ดวัน",
+    "",
+    "ค่าจ้างทั้งหมด 80,000 บาท จ่ายเป็นเงินสด",
+    "",
+    "โครงการ BCG Economy ระยะที่ 2 ปี 2567",
+]
+
+
+def highlighter_over(lines: Sequence[Line], passage: str) -> Stroke:
+    """A stroke drawn by hand over a passage on one line of a scan, not quite level."""
+    [(left, top, right, foot)] = drawn_over(lines, passage)
+    middle = (top + foot) / 2
+    return Stroke(((left, middle - 1), (right, middle + 1)), width=14)
+
+
+MARKED_DOCUMENTS = (
+    SyntheticDocument(
+        name="marks-and-notes",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=MARKED_PAGE,
+                markup=(
+                    # Over the end of one printed line and the start of the next, with a comment and an answer.
+                    TextMark(
+                        "highlight",
+                        "ทุกหกเดือนโดยผู้ให้ทุนจะจ่ายเงิน",
+                        comment="ขอเปลี่ยนเป็นทุกสามเดือน",
+                        replies=(Reply("ตกลงตามที่ขอ"),),
+                    ),
+                    TextMark("underline", "ภายในสามสิบวัน"),
+                    TextMark("strikeout", "เงินสดหรือ"),
+                    TextMark("highlight", "50,000"),
+                    Sticky("ช่องนี้รอฝ่ายการเงินยืนยัน", x=380, y=365),
+                    Sticky("โน้ตที่ซ่อนไว้", x=520, y=130, flags=NO_VIEW),
+                ),
+                reference=(
+                    "# ข้อตกลงเพิ่มเติม\n\n"
+                    f"{CLAUSES[0]}และจะรายงานผลการดำเนินงานให้ผู้ให้ทุนทราบ==ทุกหกเดือนโดยผู้ให้ทุนจะจ่ายเงิน=="
+                    f"ตามงวดที่กำหนดไว้ในสัญญา{CLAUSES[3]}{CLAUSES[4]}\n\n"
+                    "[โน้ต: ขอเปลี่ยนเป็นทุกสามเดือน]\n\n"
+                    "[โน้ต: ตกลงตามที่ขอ]\n\n"
+                    "ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์<u>ภายในสามสิบวัน</u>และรับเงินงวดสุดท้ายเป็น~~เงินสดหรือ~~เงินโอน\n\n"
+                    "| งวดที่ | จำนวนเงิน |\n"
+                    "| --- | --- |\n"
+                    "| ๑ | ==50,000== |\n"
+                    "| ๒ | 30,000<br>[โน้ต: ช่องนี้รอฝ่ายการเงินยืนยัน] |"
+                ),
+            ),
+            SyntheticPage(
+                lines=scanned(MARKED_SCAN, seed=21),
+                markup=(
+                    TextMark("highlight", drawn_over(MARKED_SCAN, "ภายในเจ็ดวัน"), comment="ขอเพิ่มเป็นสิบห้าวันได้ไหม"),
+                    TextMark("underline", drawn_over(MARKED_SCAN, "80,000")),
+                    TextMark("strikeout", drawn_over(MARKED_SCAN, "เงินสด")),
+                    # Drawn by hand, as every highlight of the sample contracts is.
+                    highlighter_over(MARKED_SCAN, "ปี 2567"),
+                    Sticky("ตรวจชื่อโครงการอีกครั้ง", x=500, y=175),
+                ),
+                reference=(
+                    "ผู้รับจ้างต้องส่งงานงวดแรก==ภายในเจ็ดวัน==\n\n"
+                    "[โน้ต: ขอเพิ่มเป็นสิบห้าวันได้ไหม]\n\n"
+                    "ค่าจ้างทั้งหมด <u>80,000</u> บาท จ่ายเป็น~~เงินสด~~\n\n"
+                    "โครงการ BCG Economy ระยะที่ 2 ==ปี 2567==\n\n"
+                    "[โน้ต: ตรวจชื่อโครงการอีกครั้ง]"
+                ),
+            ),
+        ),
+    ),
+)
+
+# A form filled in by typing over its scan: answers beside their labels, each on its line; a remark over a
+# clause, low enough to touch it; and a remark in a table's cell that touches the amount in the cell under it.
+FILLED_FORM_TABLE = Grid(rows=(("งวดที่", "จำนวนเงิน"), ("1", ""), ("2", "50,000")), widths=(150, 200))
+FILLED_FORM: list[Line] = [
+    Styled("แบบขอรับทุนวิจัย", y=100),
+    Styled("ชื่อผู้รับทุน", y=140),
+    Styled("ตำแหน่ง", x=250, y=140),
+    Styled("หน่วยงาน", y=170),
+    Styled("วันที่", x=330, y=170),
+    Styled("งบประมาณ", y=200),
+    Styled("บาท", x=226, y=200),
+    Styled("ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน", y=260),
+    "",
+    FILLED_FORM_TABLE,
+]
+
+
+def typed_in_form() -> list[Line]:
+    """What someone typed over the form, a blank's first letter about a space's width after its label."""
+    low = laid_out_grid(FILLED_FORM_TABLE, 304).cells[3].rect
+    return [
+        Styled("สมชาย ใจดี", x=148, y=140),
+        Styled("นักวิจัย", x=306, y=140),
+        Styled("คณะวิทยาศาสตร์", x=141, y=170, size=14),
+        Styled("5 มกราคม 2570", x=366, y=170, size=14),
+        Styled("250,000", x=158, y=200),
+        Styled("ขอขยายเวลา", x=300, y=242, size=14),
+        Styled("รอยืนยัน", x=low.x0 + 4, y=low.y1),
+    ]
+
+
+TYPED_OVER_DOCUMENTS = (
+    SyntheticDocument(
+        name="filled-form-scans",
+        font_file=SARABUN,
+        pages=(
+            SyntheticPage(
+                lines=scanned(FILLED_FORM, overlay=typed_in_form(), seed=22),
+                reference=(
+                    "แบบขอรับทุนวิจัย\n\n"
+                    "ชื่อผู้รับทุน สมชาย ใจดี ตำแหน่ง นักวิจัย\n\n"
+                    "หน่วยงาน คณะวิทยาศาสตร์ วันที่ 5 มกราคม 2570\n\n"
+                    "งบประมาณ 250,000 บาท\n\n"
+                    "ขอขยายเวลา\n\n"
+                    "ผู้รับทุนต้องส่งรายงานฉบับสมบูรณ์ภายในสามสิบวัน\n\n"
+                    "| งวดที่ | จำนวนเงิน |\n"
+                    "| --- | --- |\n"
+                    "| 1 | รอยืนยัน |\n"
+                    "| 2 | 50,000 |"
+                ),
+            ),
+        ),
+    ),
+)
+
 ALL_DOCUMENTS = (
     DOCUMENTS
     + SCANNED_DOCUMENTS
@@ -1537,6 +1683,8 @@ ALL_DOCUMENTS = (
     + ROW_LABEL_DOCUMENTS
     + FURNITURE_DOCUMENTS
     + LIST_MARKER_DOCUMENTS
+    + MARKED_DOCUMENTS
+    + TYPED_OVER_DOCUMENTS
 )
 
 
@@ -1673,6 +1821,9 @@ def _write_documents(folder: Path, documents: Sequence[SyntheticDocument]) -> No
         source = pdf(*(page.lines for page in document.pages), font_file=document.font_file)
         if document.remap:
             source = remapped(source, document.remap)
+        for number, page in enumerate(document.pages):
+            if page.markup:
+                source = marked(source, *page.markup, page=number)
         (folder / f"{document.name}.pdf").write_bytes(source)
         _write_references(folder / document.name, [page.reference for page in document.pages])
 

@@ -36,6 +36,7 @@
   --scan-ink: #9aa7a2;
   --warn-bg: #fef3c7;
   --warn-ink: #7c4405;
+  --passage: #b8f2ae; /* a highlight someone made, as DOCX shows it, softened like --warn-bg */
   --danger: #a8231a;
   --font: "Prompt", system-ui, sans-serif;
   --gutter: clamp(1rem, 3vw, 2rem);
@@ -651,6 +652,11 @@ main {
   background: var(--warn-bg);
   color: var(--ink);
   padding: 0 0.125rem;
+}
+
+/* A passage someone highlighted, as DOCX highlights it. */
+.output mark.passage {
+  background: var(--passage);
 }
 
 /* Where a file goes: stops joined by a dotted line. */

@@ -175,6 +175,11 @@ _SEPARATOR_ROW = r"\|?[ \t:-]*-{3,}[ \t:|-]*$"
 # Headings, quotes, list bullets and table separator rows.
 _LINE_MARKUP = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]+|>[ \t]?|[-*+][ \t]+|{_SEPARATOR_ROW})", re.MULTILINE)
 _EMPHASIS = re.compile(r"\*\*|__")
+# What wraps a highlighted passage, ==so==, and one struck out, ~~so~~. Around a space, or in a longer
+# row of the same sign, the signs are text.
+_HIGHLIGHT_OR_STRIKEOUT = tuple(
+    re.compile(rf"(?<!{sign}){sign}{sign}(?![\s{sign}])(.+?)(?<![\s{sign}]){sign}{sign}(?!{sign})") for sign in "=~"
+)
 _TABLE_PIPE = re.compile(r"\|")
 _WHITESPACE = re.compile(r"\s+")
 _BYTE_ORDER_MARK = "\ufeff"
@@ -186,6 +191,8 @@ def visible_text(markdown: str) -> str:
     Never NFKC: it would split sara am into two characters and hide that damage.
     """
     text = _HTML_COMMENT.sub(" ", markdown.replace(_BYTE_ORDER_MARK, ""))
+    # Before the tags go: a highlight can close and open again at one, and the signs of both would then touch.
+    text = _without_highlights_or_strikeouts(text)
     text = _INLINE_TAG.sub("", text)
     text = _TAG.sub(" ", text)
     text = _LINE_MARKUP.sub("", text)
@@ -196,9 +203,18 @@ def visible_text(markdown: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
+def _without_highlights_or_strikeouts(text: str) -> str:
+    """The text without the signs that wrap its highlighted and struck-out passages."""
+    for wrapped in _HIGHLIGHT_OR_STRIKEOUT:
+        text = wrapped.sub(r"\1", text)
+    return text
+
+
 # Stand-ins for the tags of uncertain text, as the converter writes them, while the rest of the markup is taken out.
 _MARK_TAG = re.compile(r"<(/?)mark>")
 _MARK_START, _MARK_END = chr(1), chr(2)
+# And for any inline tag in a table's cell, until the signs that wrap its marked passages are out.
+_AT_A_TAG = chr(3)
 
 
 def _visible_and_marked(markdown: str) -> tuple[str, list[bool]]:
@@ -253,8 +269,8 @@ def _tables(markdown: str) -> list[Cells]:
     """The tables in Markdown, HTML tables and GFM pipe tables alike, each as the text of the cell
     that starts at each row and column. A merged cell covers the positions its spans reach, so the
     cells after it sit where a reader finds them. Inline tags such as uncertain-text marks are
-    dropped, and a line break inside a cell reads as a space."""
-    markdown = _INLINE_TAG.sub("", markdown)
+    dropped, and so is what wraps a marked passage; a line break inside a cell reads as a space."""
+    markdown = _INLINE_TAG.sub(_AT_A_TAG, markdown)
     parser = _HtmlTables()
     parser.feed(markdown)
     parser.close()
@@ -324,7 +340,8 @@ def _placed(rows: list[list[TableCell]]) -> Cells:
         for cell in row:
             while (row_index, column) in covered:
                 column += 1
-            text = unicodedata.normalize("NFC", _LINE_BREAK.sub(" ", cell.text))
+            text = _without_highlights_or_strikeouts(cell.text).replace(_AT_A_TAG, "")
+            text = unicodedata.normalize("NFC", _LINE_BREAK.sub(" ", text))
             placed[(row_index, column)] = _WHITESPACE.sub(" ", text).strip()
             covered.update(
                 (row_index + down, column + across) for down in range(cell.rowspan) for across in range(cell.colspan)

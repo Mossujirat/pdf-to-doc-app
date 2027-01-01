@@ -1,13 +1,16 @@
 """What a conversion did, page by page. Every output opens with it."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import get_args
+from typing import assert_never, get_args
 
 from pdf_to_doc.intake import MAX_OUTPUTS
 from pdf_to_doc.model import (
     Block,
     Document,
     IncompleteTable,
+    MarkKind,
+    Note,
     PageKind,
     Placeholder,
     PlaceholderKind,
@@ -17,6 +20,8 @@ from pdf_to_doc.model import (
 )
 
 _MB = 1024 * 1024
+# What people read each kind of mark as.
+MARK_NAMES: dict[MarkKind, str] = {"highlight": "ไฮไลต์", "underline": "ขีดเส้นใต้", "strikeout": "ขีดฆ่า"}
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,26 @@ class PageSummary:
     uncertain: int = 0  # stretches of uncertain text
     tables: int = 0  # tables that came out as tables, on an OCR page; text pages' are not counted
     incomplete_tables: int = 0
+    # Marks someone put on the page's text in a PDF program, or on a kept page, whose image shows them all; each
+    # is counted once however many lines it runs over.
+    highlights: int = 0
+    underlines: int = 0
+    strikeouts: int = 0
+    # Marks that lie over none of the text the outputs give for the page; none on a kept page, whose image shows them.
+    marks_over_no_text: int = 0
+    notes: int = 0  # notes someone wrote, and replies to them, each counted once
+
+    def marks(self, kind: MarkKind) -> int:
+        """How many marks of the kind show on the page's text, or in a kept page's image."""
+        match kind:
+            case "highlight":
+                return self.highlights
+            case "underline":
+                return self.underlines
+            case "strikeout":
+                return self.strikeouts
+            case _:
+                assert_never(kind)
 
 
 @dataclass(frozen=True)
@@ -47,13 +72,21 @@ class Summary:
     def uncertain(self) -> int:
         return sum(page.uncertain for page in self.pages)
 
-    def headline(self, uncertain_marked_as: str | None = None) -> str:
+    def headline(
+        self,
+        uncertain_marked_as: str | None = None,
+        passages_marked_as: Mapping[MarkKind, str] | None = None,
+        notes_marked_as: str | None = None,
+    ) -> str:
         """One Thai sentence for people: how many pages, how each was read, which were read with
         OCR, which were kept as images if any were, which of those had a text layer that could not be
         trusted, how many placeholders of each kind stand in for what was not transcribed, how many
         tables on OCR pages came out as tables and how many may be incomplete, and where, how much
-        text is uncertain and where, and, if they were, what kept images were lowered to.
-        `uncertain_marked_as` says how an output marks uncertain text."""
+        text is uncertain and where, how many passages someone marked and where, which kept
+        pages have marks, how many marks lie over no text and where, how many notes
+        someone wrote and where, and, if they were, what kept images were lowered to. `uncertain_marked_as`, `passages_marked_as` and `notes_marked_as`
+        say how an output marks uncertain text, each kind of marked passage, and notes. Only with
+        `passages_marked_as` does it say which kept pages have marks."""
         sentence = (
             f"{len(self.pages)} หน้า: "
             f"อ่านจากข้อความในไฟล์ {self.count('text')} หน้า, "
@@ -85,6 +118,25 @@ class Summary:
             sentence += f" ข้อความที่ไม่แน่ใจ {self.uncertain} จุด ในหน้า {pages} ควรตรวจกับต้นฉบับ"
             if uncertain_marked_as:
                 sentence += f" ({uncertain_marked_as})"
+        passages = []
+        for kind, name in MARK_NAMES.items():
+            if count := sum(page.marks(kind) for page in self.pages):
+                passage = f"{name} {count} จุด ในหน้า {_page_ranges([page.number for page in self.pages if page.marks(kind)])}"
+                passages.append(f"{passage} ({passages_marked_as[kind]})" if passages_marked_as else passage)
+        if passages:
+            sentence += " ข้อความที่มีผู้ทำเครื่องหมายไว้: " + ", ".join(passages)
+            # A mark on a kept page may lie over the scan itself, which is text in no output, so that none of
+            # the markings show it.
+            in_images = [page.number for page in self.pages if page.kind == "kept" and any(map(page.marks, MARK_NAMES))]
+            if passages_marked_as and in_images:
+                sentence += f" เครื่องหมายบนภาพของหน้า {_page_ranges(in_images)} ที่เก็บเป็นภาพ ไม่ได้แสดงเป็นข้อความ"
+        if over_no_text := sum(page.marks_over_no_text for page in self.pages):
+            pages = _page_ranges([page.number for page in self.pages if page.marks_over_no_text])
+            sentence += f" เครื่องหมายที่ไม่ได้อยู่บนข้อความใดในผลลัพธ์ {over_no_text} จุด ในหน้า {pages} ควรตรวจกับต้นฉบับ"
+        if notes := sum(page.notes for page in self.pages):
+            sentence += f" โน้ตที่มีผู้เขียนไว้ {notes} จุด ในหน้า {_page_ranges([page.number for page in self.pages if page.notes])}"
+            if notes_marked_as:
+                sentence += f" ({notes_marked_as})"
         if self.images_lowered_to:
             limit = MAX_OUTPUTS // _MB
             sentence += f" ภาพใน DOCX ลดความละเอียดเหลือ {self.images_lowered_to} dpi ให้ผลลัพธ์ไม่เกิน {limit} MB"
@@ -119,11 +171,23 @@ def summarize(document: Document) -> Summary:
                 sum(len(uncertain_text(part)) for block in page.blocks for part in _parts(block)),
                 sum(isinstance(block, Table) for block in page.blocks) if page.kind == "ocr" else 0,
                 sum(isinstance(block, IncompleteTable) for block in page.blocks),
+                highlights=page.marks.count("highlight"),
+                underlines=page.marks.count("underline"),
+                strikeouts=page.marks.count("strikeout"),
+                marks_over_no_text=page.marks_over_no_text,
+                notes=sum(map(_notes, page.blocks)),
             )
             for page in document.pages
         ),
         images_lowered_to=document.images_lowered_to,
     )
+
+
+def _notes(block: Block) -> int:
+    """How many notes the block holds: itself, or those in a table's cells."""
+    if isinstance(block, Table):
+        return sum(len(cell.notes) for row in block.rows for cell in row)
+    return int(isinstance(block, Note))
 
 
 def _parts(block: Block) -> list[Block | TableCell]:

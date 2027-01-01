@@ -10,6 +10,8 @@ The settings come from the October 2026 benchmark (docs/research):
   so it serves both languages; the English recogniser cannot read Thai at all.
 - A scan under a fine dot pattern, such as a certificate's watermark, is blurred and
   read again (see `_watermarked`).
+- The recogniser tells in which of its columns it read each character, so that a mark laid over
+  part of a line finds its words (see `_tell_places`).
 - A line the detector found but dropped, scored just under its threshold, is looked for
   again on the page blurred, and only what is read there is added (see `lost_lines`).
 """
@@ -26,9 +28,10 @@ import cv2
 import numpy as np
 
 from pdf_to_doc.layout import Box
-from pdf_to_doc.ocr import Language, OcrEngine, PageImage, TextBox
+from pdf_to_doc.ocr import TURNED_BY_THE_ENGINE, Language, OcrEngine, PageImage, TextBox
 from pdf_to_doc.ocr_models import DETECTOR, LAYOUT, THAI_RECOGNISER, model_path, models_folder
 from pdf_to_doc.pictures import FoundPicture, PictureFinder, PictureLabel
+from pdf_to_doc.word_places import LinePlace
 
 _DETECTOR_LONGEST_SIDE = 1280
 # Only boxes at least this many times as wide as tall show the slant of the text.
@@ -89,12 +92,14 @@ Region = tuple[np.ndarray, float]
 
 
 class Reading(NamedTuple):
-    """What the engine read in one box: its text, how sure it is of it, and the box's four
-    corners on the image, as the detector found them."""
+    """What the engine read in one box: its text, how sure it is of it, the box's four corners
+    on the image, as the detector found them, and how far along it the middle of each character
+    lies, from 0 to 1; none when that is not known."""
 
     text: str
     confidence: float
     corners: np.ndarray
+    middles: tuple[float, ...] = ()
 
 
 def _quiet_and_offline() -> None:
@@ -198,6 +203,7 @@ class PaddleOcrEngine:
         )
         self._regions: list[Region] = []
         _keep_every_region(self._ocr, self._regions)
+        _tell_places(self._ocr)
 
     def read(self, image: PageImage, languages: tuple[Language, ...]) -> tuple[TextBox, ...]:
         rgb = np.frombuffer(image.samples, dtype=np.uint8).reshape(image.height, image.width, 3)
@@ -209,15 +215,17 @@ class PaddleOcrEngine:
             if lost := lost_lines(self._regions, image.width):
                 readings += recovered(lost, readings, self._read_blurred(rgb, _LOST_LINE_SOFTENING))
             boxes = _straightened([reading.corners for reading in readings], image, slanted_as=first_corners)
-            return tuple(TextBox(reading.text, box, reading.confidence) for reading, box in zip(readings, boxes))
+            return tuple(TextBox(reading.text, box, reading.confidence, _place(reading)) for reading, box in zip(readings, boxes))
         finally:
             self._regions.clear()
 
     def _read_once(self, rgb: np.ndarray) -> list[Reading]:
-        [result] = self._ocr.predict(np.ascontiguousarray(rgb[:, :, ::-1]))  # PaddleOCR takes BGR
+        # PaddleOCR takes BGR. Its word boxes hold a character each here (see `_tell_places`).
+        [result] = self._ocr.predict(np.ascontiguousarray(rgb[:, :, ::-1]), return_word_box=True)
+        read = zip(result["rec_texts"], result["rec_scores"], result["rec_polys"], result["text_word_region"])
         return [
-            Reading(text, float(score), np.asarray(polygon, dtype=float))
-            for text, score, polygon in zip(result["rec_texts"], result["rec_scores"], result["rec_polys"])
+            Reading(text, float(score), corners := np.asarray(polygon, dtype=float), _middles(text, corners, boxes))
+            for text, score, polygon, boxes in read
         ]
 
     def _read_blurred(self, rgb: np.ndarray, softening: float) -> list[Reading]:
@@ -243,6 +251,54 @@ def _keep_every_region(ocr: Any, found: list[Region]) -> None:
         return drop_low(preds, shapes, thresh=thresh, box_thresh=box_thresh, unclip_ratio=unclip_ratio)
 
     detector.post_op = post_op
+
+
+def _tell_places(ocr: Any) -> None:
+    """Have the recogniser give each character as a word of its own when it is asked for word boxes, with the
+    column it read it in, about a quarter of a font size wide. As it comes, it takes a whole Thai line for
+    one word. The text and its confidence stay the same, and it takes 11 to 20 ms a page (ticket 03 of
+    highlights-and-notes).
+
+    This reaches into PaddleX, as `_keep_every_region` does."""
+
+    def every_character(text: str, read_in: np.ndarray) -> tuple[list[list[str]], list[list[int]], list[str]]:
+        columns = [[int(column)] for column in np.flatnonzero(read_in)]
+        # PaddleX sets a word of this kind where its columns are, and one of Chinese by its usual width.
+        return [[character] for character in text], columns, ["en&num"] * len(text)
+
+    ocr.paddlex_pipeline._pipeline.text_rec_model.post_op.get_word_info = every_character
+
+
+def _middles(text: str, corners: np.ndarray, boxes: Sequence[Any]) -> tuple[float, ...]:
+    """How far along the box the middle of each character of its text lies, from 0 to 1, by the box PaddleX
+    gives each; none should it not give each one."""
+    if not text or len(boxes) != len(text):
+        return ()
+    middles = np.asarray(boxes, dtype=float).mean(axis=1)
+    # PaddleX sets the characters along the box from its first corner to the next, or down to the third.
+    axis, last = (1, 2) if _down_the_page(corners) else (0, 1)
+    start, end = corners[0, axis], corners[last, axis]
+    if start == end:
+        return ()
+    return tuple(float(share) for share in np.clip((middles[:, axis] - start) / (end - start), 0.0, 1.0))
+
+
+def _place(reading: Reading) -> LinePlace | None:
+    """Where the characters of a reading lie on the image, on the line through the middle of its box."""
+    if not reading.middles:
+        return None
+    top_left, top_right, bottom_right, bottom_left = reading.corners
+    if _down_the_page(reading.corners):
+        start, end = (top_left + top_right) / 2, (bottom_left + bottom_right) / 2
+    else:
+        start, end = (top_left + bottom_left) / 2, (top_right + bottom_right) / 2
+    return LinePlace((float(start[0]), float(start[1])), (float(end[0]), float(end[1])), reading.middles)
+
+
+def _down_the_page(corners: np.ndarray) -> bool:
+    """Whether PaddleX sets the box's characters down the page. It does so for one just over this tall, though it
+    turns one of exactly this height, counter-clockwise, to read it."""
+    return _extent(corners, 1) > TURNED_BY_THE_ENGINE * _extent(corners, 0)
 
 
 def _watermarked(regions: Sequence[Region], width: int) -> bool:

@@ -16,8 +16,8 @@ of a scan made searchable. A `searchable` scan also holds its lines as text no o
 as OCR software writes them: drawn invisible over the image, or under it.
 A sideways scan prints its lines on a landscape sheet set a quarter turn on the page.
 
-A `Rotated` page is stored on its side and turned upright by the page's rotation,
-as some scanners save pages. It shows the same as the page it holds.
+A `Rotated` page is stored on its side, or upside down, and turned upright by the page's
+rotation, as some scanners save pages. It shows the same as the page it holds.
 
 A `Drawn` page draws its lines as shapes, with no text layer, as some PDF printers draw text.
 
@@ -28,7 +28,10 @@ The same inputs always give the same bytes, so generated files can be committed.
 For intake tests, `protected` encrypts a built PDF, which gives different bytes on
 every run, and `grown_to` pads one to an exact size. `remapped` rewrites a built
 PDF's fonts so that its text layer reports some characters as others. `highlighted`
-marks a passage of a built PDF's first page, as a reader does in a PDF editor.
+fills a box over a built PDF's first page, and `marked` marks passages on it with a
+PDF program's own tools: a `TextMark` with its text tools, a `Stroke` with a pen. It also
+puts notes on it: a `Sticky`, a comment on a mark, a `DrawnOn` shape with one, and each
+`Reply` to them; and `Typed` text.
 """
 
 import re
@@ -172,14 +175,14 @@ class Scan:
 
 @dataclass(frozen=True)
 class Rotated:
-    """A page stored landscape, its scan image too, and turned upright by a page rotation.
+    """A page stored landscape, or upside down, its scan image too, and turned upright by a page rotation.
 
     Its text is drawn turned the other way, so that it reads upright as shown, as a
     PDF editor writes a note typed on such a page.
     """
 
     page: Sequence[Line] | Scan
-    rotation: Literal[90, 270]
+    rotation: Literal[90, 180, 270]
 
 
 @dataclass(frozen=True)
@@ -214,7 +217,7 @@ def pdf(*pages: Sequence[Line] | Scan | Rotated | Drawn | Pasted, font_file: Pat
             pasted.insert_image(pymupdf.Rect(content.box) if content.box else pasted.rect, pixmap=scan)
             continue
         if isinstance(content, Rotated):
-            page = _on_its_side(doc)
+            page = doc.new_page() if content.rotation == 180 else _on_its_side(doc)
             page.set_rotation(content.rotation)
             content = content.page
         elif isinstance(content, Scan) and content.landscape:
@@ -434,6 +437,171 @@ def highlighted(source: bytes, box: tuple[float, float, float, float]) -> bytes:
     data: bytes = doc.tobytes(garbage=3, deflate=True, no_new_id=True)
     doc.close()
     return data
+
+
+# The kind of mark a PDF program's text tools make, by its name in the PDF, in lower case.
+TextMarkKind = Literal["highlight", "underline", "squiggly", "strikeout"]
+# The flags that keep an annotation off the page: hidden, and not shown on screen.
+HIDDEN, NO_VIEW = 2, 32
+
+
+# Who wrote every comment, when and about what, as PDF programs record. No output may show them.
+AUTHOR, WRITTEN, SUBJECT = "สมศักดิ์ ผู้ตรวจ", "D:20260105093000+07'00'", "หัวเรื่องของโน้ต"
+
+
+@dataclass(frozen=True)
+class Reply:
+    """What someone answered to a note in a PDF program. A review `state`, such as "Accepted", is one
+    that the program writes itself. One `grouped` with a note is no answer: it is one more
+    annotation of the same note, whose own text PDF programs do not show."""
+
+    text: str
+    written: str = WRITTEN
+    state: bool = False
+    grouped: bool = False
+    replies: tuple["Reply", ...] = ()
+    flags: int = 4
+
+
+@dataclass(frozen=True)
+class Sticky:
+    """A sticky note: on the page only an icon, `STICKY_SIZE` points a side, its top left corner at `x`, `y`."""
+
+    text: str
+    x: float
+    y: float
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
+STICKY_SIZE = 20
+
+
+@dataclass(frozen=True)
+class DrawnOn:
+    """A shape drawn on the page in a PDF program within a box (x0, y0, x1, y1), or the caret that
+    marks where text is to be inserted, at the box's foot; with a comment on it."""
+
+    kind: Literal["circle", "caret"]
+    box: tuple[float, float, float, float]
+    comment: str
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
+@dataclass(frozen=True)
+class Typed:
+    """Text typed straight onto the page in a PDF program, in Latin letters and digits, in a box."""
+
+    text: str
+    box: tuple[float, float, float, float]
+    replies: tuple[Reply, ...] = ()
+    flags: int = 4
+
+
+@dataclass(frozen=True)
+class TextMark:
+    """A mark made with a PDF program's text tools: over a passage, however many lines it runs
+    over, or over boxes (x0, y0, x1, y1) on the page as shown."""
+
+    kind: TextMarkKind
+    over: str | tuple[tuple[float, float, float, float], ...]
+    flags: int = 4  # printed, as PDF programs set
+    comment: str = ""
+    replies: tuple[Reply, ...] = ()
+
+
+@dataclass(frozen=True)
+class Stroke:
+    """A line drawn by hand in a PDF program through `points` on the page as shown, with its pen or,
+    as a `highlighter`, with the tool that says so in the file."""
+
+    points: tuple[tuple[float, float], ...]
+    width: float
+    highlighter: bool = True
+    flags: int = 4
+    comment: str = ""
+    replies: tuple[Reply, ...] = ()
+
+
+# What a PDF program puts on a page.
+Markup = TextMark | Stroke | Sticky | DrawnOn | Typed
+
+
+def marked(source: bytes, *marks: Markup, page: int = 0) -> bytes:
+    """The same PDF, with the marks and notes on one of its pages as annotations."""
+    doc = pymupdf.open(stream=source, filetype="pdf")
+    on = doc[page]
+    for mark in marks:
+        if isinstance(mark, Stroke):
+            points = [tuple(pymupdf.Point(point) * on.derotation_matrix) for point in mark.points]
+            annotation = on.add_ink_annot([points])
+            annotation.set_border(width=mark.width)
+            annotation.set_colors(stroke=(1, 0.9, 0) if mark.highlighter else (1, 0, 0))
+            annotation.update(opacity=0.5 if mark.highlighter else 1)
+            if mark.highlighter:
+                doc.xref_set_key(annotation.xref, "IT", "/InkHighlight")
+        elif isinstance(mark, Sticky):
+            icon = pymupdf.Rect(mark.x, mark.y, mark.x + STICKY_SIZE, mark.y + STICKY_SIZE) * on.derotation_matrix
+            annotation = on.add_text_annot(icon.tl, mark.text)
+        elif isinstance(mark, Typed):
+            annotation = on.add_freetext_annot(pymupdf.Rect(mark.box) * on.derotation_matrix, mark.text, fontsize=12, rotate=on.rotation)
+        elif isinstance(mark, DrawnOn):
+            box = pymupdf.Rect(mark.box) * on.derotation_matrix
+            annotation = on.add_circle_annot(box) if mark.kind == "circle" else on.add_caret_annot(box.bl)
+        else:
+            boxes = passage_boxes(on, mark.over) if isinstance(mark.over, str) else mark.over
+            quads = [pymupdf.Rect(box).quad * on.derotation_matrix for box in boxes]
+            annotation = getattr(on, f"add_{mark.kind}_annot")(quads=quads)
+        comment = "" if isinstance(mark, Sticky | Typed) else mark.comment
+        if comment or isinstance(mark, Sticky):
+            annotation.set_info(content=comment, title=AUTHOR, creationDate=WRITTEN, modDate=WRITTEN, subject=SUBJECT)
+        annotation.set_flags(mark.flags)
+        for reply in mark.replies:
+            _reply(on, annotation, reply)
+    data: bytes = doc.tobytes(garbage=3, deflate=True, no_new_id=True)
+    doc.close()
+    return data
+
+
+def _reply(page: pymupdf.Page, to: pymupdf.Annot, reply: Reply) -> None:
+    """The reply, and those to it, as annotations that say what they answer."""
+    annotation = page.add_text_annot(to.rect.tl, reply.text)
+    annotation.set_info(title=AUTHOR, creationDate=reply.written, modDate=reply.written, subject=SUBJECT)
+    annotation.set_flags(reply.flags)
+    annotation.set_irt_xref(to.xref)
+    if reply.grouped:
+        page.parent.xref_set_key(annotation.xref, "RT", "/Group")
+    if reply.state:
+        page.parent.xref_set_key(annotation.xref, "StateModel", "(Review)")
+        page.parent.xref_set_key(annotation.xref, "State", "(Accepted)")
+    for further in reply.replies:
+        _reply(page, annotation, further)
+
+
+def passage_boxes(page: pymupdf.Page, passage: str) -> tuple[tuple[float, float, float, float], ...]:
+    """The box around each printed line's part of a passage, as a PDF program selects it: found by its
+    letters, spaces aside, so that it can run over several lines."""
+    layout = page.get_text("rawdict", textpage=page.get_textpage(clip=page.rect, matrix=page.rotation_matrix))
+    letters = [
+        (number, char["c"], pymupdf.Rect(char["bbox"]))
+        for number, line in enumerate(line for block in layout["blocks"] for line in block.get("lines", ()))
+        for span in line["spans"]
+        for char in span["chars"]
+        if not char["c"].isspace()
+    ]
+    wanted = "".join(passage.split())
+    start = "".join(char for _, char, _ in letters).index(wanted)
+    boxes: dict[int, pymupdf.Rect] = {}
+    for number, _, box in letters[start : start + len(wanted)]:
+        boxes[number] = boxes[number] | box if number in boxes else box
+    return tuple((box.x0, box.y0, box.x1, box.y1) for box in boxes.values())
+
+
+def drawn_over(lines: Sequence[Line], passage: str) -> tuple[tuple[float, float, float, float], ...]:
+    """Where a reader who highlights the passage draws over it, on a scan of the lines: where it was printed."""
+    with pymupdf.open(stream=pdf(lines), filetype="pdf") as printed:
+        return passage_boxes(printed[0], passage)
 
 
 def _to_unicode(cmap: str) -> dict[int, str]:
