@@ -73,7 +73,7 @@ The machine-readable characters stored in a PDF page, separate from what the pag
 A page whose text layer matches what a reader sees, so its text can be taken from the layer.
 
 **Page furniture**:
-Headers, footers and page numbers that repeat across pages and are not part of the document's content, including an image repeated at the same edge, such as a logo or initials on every page. Outputs leave them out. A line that repeats only because its pages are copies of one page, such as the title of a form filled in for each of several people, is content. So is a line that repeats only on pages that say nothing else, such as the name on signed cards. A picture that fills a scan is content too.
+Headers, footers and page numbers that repeat across pages and are not part of the document's content, including an image repeated at the same edge, such as a logo or initials on every page. Outputs leave them out. A line that repeats only because its pages are copies of one page, such as the title of a form filled in for each of several people, is content. So is a line that repeats only on pages that say nothing else, such as the name on signed cards. A repeated label with text typed beside it that differs from page to page, such as a received number, is content along with that text. A picture that fills a scan is content too.
 _Avoid_: running header (when meaning all of these)
 
 **OCR page**:
@@ -125,7 +125,7 @@ What someone wrote about the document in a PDF program without putting it on the
 _Avoid_: comment, annotation, typed note
 
 **Typed text**:
-Text that someone typed onto a page in a PDF program, over the scan or beside its print, such as an answer filled in on a form or a remark in the margin. The file holds it exactly, so outputs take it from there, in its place among the page's text and without a label. What is printed beside it on the scan is text of its own and stays; print that it covers gives way to it.
+Text that someone typed onto a page in a PDF program, over the scan or beside its print, such as an answer filled in on a form or a remark in the margin. The file holds it exactly, so outputs take it from there, in its place among the page's text and without a label: on a printed line, it is part of that line. What is printed beside it on the scan is text of its own and stays; print that it covers gives way to it.
 _Avoid_: note, stamp, overlay
 
 **Check box**:
