@@ -5,6 +5,7 @@ repeats is kept."""
 import time
 from collections.abc import Sequence
 
+import pytest
 from fake_ocr import Boxed, FakeEngine, Line, Unsure
 from markdown_reader import page_texts
 from pdf_builder import FONT_SIZE, Grid, Scan, Styled, laid_out_grid, pdf
@@ -430,3 +431,142 @@ def test_text_laid_over_scans_that_differs_a_little_is_kept() -> None:
     )
 
     assert pages == [f"เอกสารแนบท้ายของฝ่ายผู้ว่าจ้าง\n\n{BODIES[0]}", f"เอกสารแนบท้ายของฝ่ายผู้รับจ้าง\n\n{BODIES[1]}"]
+
+
+# Typed text on a printed line near an edge: the print and the typed text are each told on their own
+
+LETTERHEAD = "สัญญาเลขที่ T-002 ฉบับแก้ไขครั้งที่หนึ่ง"
+# OCR reads the letterhead a little differently on each page.
+LETTERHEADS = [LETTERHEAD, "สัญญาเลขที T-OO2 ฉบับแก้ไขครั้งที่หนึ่ง", "สัญญาเลขที่ T-0O2 ฉบับแก้ไขครังที่หนึ่ง"]
+STAMP = "เอกสารปกปิด"
+
+
+def typed_beside(
+    printed: Sequence[str], typed: Sequence[str], y: float = 50, higher: float = 0, size: float = FONT_SIZE, x: float = 420
+) -> list[str]:
+    """The Markdown of scans, each with a printed line `y` down the page and text typed beside it from `x`."""
+    beside = [Styled(text, x=x, y=y - higher, size=size) for text in typed]
+    return scans(
+        *([Styled(line, y=y), text, body(number)] for number, (line, text) in enumerate(zip(printed, beside), 1)),
+        overlays=[[text] for text in beside],
+    )
+
+
+@pytest.mark.parametrize("size", [12, 16])
+@pytest.mark.parametrize("higher", [6, 3, 0, -3, -6])
+def test_a_header_goes_with_the_stamp_typed_beside_it_however_ocr_reads_it(higher: float, size: float) -> None:
+    assert typed_beside(LETTERHEADS, [STAMP] * 3, higher=higher, size=size) == BODIES[:3]
+
+
+@pytest.mark.parametrize("y", [84, 90, 100, 120])
+def test_a_header_below_the_edge_band_goes_with_the_stamp_typed_beside_it(y: float) -> None:
+    assert typed_beside(LETTERHEADS, [STAMP] * 3, y=y) == BODIES[:3]
+
+
+def test_a_header_boxed_as_one_with_the_stamp_typed_beside_it_goes_however_ocr_reads_it() -> None:
+    at = Styled(LETTERHEAD).x + FONT_SIZE / 2 * (len(LETTERHEAD) + 1)
+    pages = scans(
+        *([Styled(f"{line} {STAMP}", y=50), body(number)] for number, line in enumerate(LETTERHEADS, 1)),
+        overlays=[[Styled(STAMP, x=at, y=50)]] * 3,
+    )
+
+    assert pages == BODIES[:3]
+
+
+def test_a_repeated_label_stays_with_the_text_typed_beside_it_that_differs() -> None:
+    remarks = ["ส่งฝ่ายการเงิน", "รอผู้อำนวยการ", "ตรวจสอบแล้ว"]
+
+    pages = typed_beside(["บันทึกของผู้รับ"] * 3, remarks)
+
+    assert pages == [f"บันทึกของผู้รับ {remark}\n\n{text}" for remark, text in zip(remarks, BODIES)]
+
+
+@pytest.mark.parametrize("higher", [6, 0, -6])
+def test_a_received_number_typed_beside_its_label_is_no_page_number(higher: float) -> None:
+    numbers = ["101/2569", "102/2569", "103/2569"]
+
+    pages = typed_beside(["เลขที่รับ"] * 3, numbers, higher=higher)
+
+    assert pages == [f"เลขที่รับ {number}\n\n{text}" for number, text in zip(numbers, BODIES)]
+
+
+def test_a_year_typed_the_same_beside_a_repeated_label_goes_with_it() -> None:
+    assert typed_beside(["ประจำปีงบประมาณ"] * 3, ["2569"] * 3) == BODIES[:3]
+
+
+def test_a_date_that_differs_stays_without_the_stamp_typed_beside_it() -> None:
+    dates = ["วันที่ 5 มกราคม 2570", "วันที่ 17 มีนาคม 2570", "วันที่ 30 มิถุนายน 2570"]
+
+    assert typed_beside(dates, [STAMP] * 3) == [f"{date}\n\n{text}" for date, text in zip(dates, BODIES)]
+
+
+@pytest.mark.parametrize("higher", [6, 0, -6])
+def test_a_page_number_typed_beside_the_word_for_page_is_removed(higher: float) -> None:
+    assert typed_beside(["หน้า"] * 3, ["1", "2", "3"], higher=higher, x=110) == BODIES[:3]
+
+
+def test_a_letterhead_that_ends_in_a_typed_page_number_is_removed() -> None:
+    printed = [f"{line} หน้า" for line in LETTERHEADS]
+
+    assert typed_beside(printed, ["1", "2", "3"], x=460) == BODIES[:3]
+
+
+def test_a_printed_page_number_goes_with_the_stamp_typed_beside_it() -> None:
+    assert typed_beside(["1", "2", "3"], [STAMP] * 3, y=800) == BODIES[:3]
+
+
+def test_an_answer_typed_between_print_near_the_edge_stays_though_it_repeats() -> None:
+    # Left out, it would leave a hole in the sentence.
+    sentences = [("ข้าพเจ้า", "ตกลงรับทุนตามสัญญา"), ("ผู้รับทุนชื่อ", "ส่งรายงานแล้ว")]
+    answer = Styled("สมชาย ใจดี", x=200, y=60)
+    read = [[Styled(before, y=60), answer, Styled(after, x=330, y=60), body(n)] for n, (before, after) in enumerate(sentences, 1)]
+
+    pages = scans(*read, overlays=[[answer]] * 2)
+
+    assert pages == [f"{before} {answer.text} {after}\n\n{text}" for (before, after), text in zip(sentences, BODIES)]
+
+
+def test_a_stamp_goes_though_a_number_that_differs_is_typed_on_its_line() -> None:
+    stamp = Styled(STAMP, x=230, y=46, size=10)
+    numbers = [Styled(f"{number}/2569", x=420, y=54) for number in (101, 105, 112)]
+    read = [[Styled("เลขที่รับ", y=50), stamp, number, body(page)] for page, number in enumerate(numbers, 1)]
+
+    pages = scans(*read, overlays=[[stamp, number] for number in numbers])
+
+    assert pages == [f"เลขที่รับ {number.text}\n\n{text}" for number, text in zip(numbers, BODIES)]
+
+
+@pytest.mark.parametrize("x", [200, 420])
+@pytest.mark.parametrize("higher", [6, 0, -6])
+def test_a_form_typed_in_for_several_people_keeps_its_title_and_labels(x: float, higher: float) -> None:
+    title = Styled("แบบขอรับทุนวิจัย ประจำปีงบประมาณ 2570", y=50)
+    labels = [Styled(text, y=110 + 60 * number) for number, text in enumerate(["ชื่อผู้รับทุน", "หน่วยงานต้นสังกัด", "ชื่อโครงการวิจัย"])]
+    clauses = [Styled(text, y=BODY_TOP + 60 * number) for number, text in enumerate(BODIES)]
+    people = [
+        ("สมชาย ใจดี", "คณะวิทยาศาสตร์", "วัสดุชีวภาพ"),
+        ("สมหญิง รักเรียน", "คณะแพทยศาสตร์", "เซรามิก"),
+        ("ประเสริฐ มั่นคง", "สถาบันวิจัย", "โลหะผสม"),
+    ]
+    answers = [[Styled(text, x=x, y=(label.y or 0) - higher) for text, label in zip(person, labels)] for person in people]
+    source = pdf(*(Scan([title, *labels, *clauses], overlay=typed, dpi=50) for typed in answers))
+
+    result = convert(source, ocr=FakeEngine(*([title, *labels, *typed, *clauses] for typed in answers)))
+
+    for page, person in zip(page_texts(result.output.decode("utf-8")), people):
+        filled_in = [f"{label.text} {answer}" for label, answer in zip(labels, person)]
+        assert page.split("\n\n") == [title.text, *filled_in, *BODIES]
+
+
+def test_a_header_read_in_boxes_of_two_heights_around_typed_text_is_as_tall_as_their_median() -> None:
+    # Found in the review of pull request #50: one box of it, taller for the marks stacked in it, does not
+    # make the header look set in larger type than on the pages where it lies at another height.
+    def header(y: float, number: str, size: float = FONT_SIZE) -> tuple[list[Line], Styled]:
+        typed = Styled(number, x=330, y=y)
+        return [Styled("สถาบันทุนวิจัยแห่งชาติ", y=y), typed, Styled("กรุงเทพ", x=420, y=y, size=size)], typed
+
+    headers = [header(50, STAMP), header(50, STAMP), header(50, STAMP), header(115, STAMP, size=22)]
+    pages = scans(
+        *([*read, body(number)] for number, (read, _) in enumerate(headers, 1)), overlays=[[typed] for _, typed in headers]
+    )
+
+    assert pages == BODIES[:4]

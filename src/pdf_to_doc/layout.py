@@ -6,10 +6,11 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
-from functools import cache
+from functools import cache, reduce
 from itertools import islice
 from math import ceil
 from statistics import median
+from typing import NamedTuple
 
 from pdf_to_doc.look_alikes import find_misread_abbreviations
 from pdf_to_doc.marks import MarkedStretch, PlacedMark, Point, marks_in_block
@@ -220,10 +221,19 @@ class Row:
     # A row from the text layer in the stretches that wide spaces set apart, each a row of its own, where
     # it has such spaces: typed over a scan, they can lie on print that shows between its words.
     stretches: tuple["Row", ...] = field(default=(), compare=False)
+    # The rows it was joined from, left to right, where there are any: on an OCR page, print and the text
+    # typed on its line, each looked at on its own as page furniture (see `_Judged`).
+    joined_from: tuple["Row", ...] = field(default=(), compare=False)
+    turn: int = 0  # how far a reader turns the page as shown clockwise to read it, when it is from the text layer
 
     @property
     def box(self) -> Box:
         return self.x0, self.y0, self.x1, self.y1
+
+    @property
+    def printed(self) -> tuple["Row", ...]:
+        """Of the rows it was joined from, those that OCR read: the print, where the rest was typed on its line."""
+        return tuple(row for row in self.joined_from if row.pieces)
 
 
 def turned_box(box: Box, turn: int, width: float, height: float) -> Box:
@@ -688,23 +698,49 @@ def join_on_baselines(rows: tuple[Row, ...]) -> tuple[Row, ...]:
         previous = joined[-1] if joined else None
         apart = row.stands_apart or (previous is not None and previous.stands_apart)
         if previous and not apart and abs(row.y1 - previous.y1) <= _BASELINE_TOLERANCE * row.size and row.x0 >= previous.x1:
-            before = f"{previous.text.rstrip()} "
-            moved_by = len(before) - (len(row.text) - len(row.text.lstrip()))
-            joined[-1] = replace(
-                previous,
-                text=before + row.text.lstrip(),
-                marks=previous.marks + tuple(stretch.moved(moved_by) for stretch in row.marks),
-                x1=row.x1,
-                y0=min(previous.y0, row.y0),
-                y1=max(previous.y1, row.y1),
-                bold=previous.bold and row.bold,
-                in_columns=previous.in_columns or row.x0 - previous.x1 > COLUMN_GAP * row.size,
-                pieces=_pieces(previous) + _pieces(row) if previous.pieces or row.pieces else (),
-                box_height=max((height for height in (previous.box_height, row.box_height) if height), default=None),
-            )
+            joined[-1] = _joined(previous, row)
         else:
             joined.append(row)
     return tuple(joined)
+
+
+def on_one_line(rows: Sequence[Row]) -> Row:
+    """The row that print and the text typed on its line make, given in reading order. It lies where its
+    print does, in the print's size, whatever the size and height the text was typed at."""
+    if len(rows) == 1:
+        return rows[0]
+    lies_as = [row for row in rows if row.pieces] or rows
+    size = lies_as[0].size
+    gaps = [after.x0 - before.x1 for before, after in zip(rows, rows[1:])]
+    return replace(
+        reduce(_joined, rows),
+        x0=min(row.x0 for row in rows),
+        x1=max(row.x1 for row in rows),
+        y0=median(row.y0 for row in lies_as),
+        y1=median(row.y1 for row in lies_as),
+        size=size,
+        in_columns=any(row.in_columns for row in rows) or any(gap > COLUMN_GAP * size for gap in gaps),
+        box_height=median(heights) if (heights := [row.box_height for row in lies_as if row.box_height]) else None,
+    )
+
+
+def _joined(previous: Row, row: Row) -> Row:
+    """The two rows as one, `row` after `previous` on its line."""
+    before = f"{previous.text.rstrip()} "
+    moved_by = len(before) - (len(row.text) - len(row.text.lstrip()))
+    return replace(
+        previous,
+        text=before + row.text.lstrip(),
+        marks=previous.marks + tuple(stretch.moved(moved_by) for stretch in row.marks),
+        x1=row.x1,
+        y0=min(previous.y0, row.y0),
+        y1=max(previous.y1, row.y1),
+        bold=previous.bold and row.bold,
+        in_columns=previous.in_columns or row.x0 - previous.x1 > COLUMN_GAP * row.size,
+        pieces=_pieces(previous) + _pieces(row) if previous.pieces or row.pieces else (),
+        box_height=max((height for height in (previous.box_height, row.box_height) if height), default=None),
+        joined_from=(previous.joined_from or (previous,)) + (row.joined_from or (row,)),
+    )
 
 
 def body_text_share(page: PageRows) -> float:
@@ -751,7 +787,13 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
 
     Pictures found in scans, such as initials at the foot of each page, go with what OCR read in
     them (see `_read_in_furniture`), unless they reach too far into the page (see `_image_edge`).
+
+    Print and the text typed on its line are looked at each on its own, as OCR can read the print a
+    little differently on each page, and what is left of the line is a row (see `_with_their_lines`).
     """
+    lines = [page.rows for page in pages]
+    judged = [_judged(rows) for rows in lines]
+    pages = [replace(page, rows=tuple(each.row for each in page_judged)) for page, page_judged in zip(pages, judged)]
     copies = _copies(pages)
     images = [[(image, _image_edge(image, page)) for image in page.images] for page in pages]
     furniture = [
@@ -761,19 +803,20 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     in_scans = [[image for image in page_furniture if image.in_scan] for page_furniture in furniture]
     everywhere = [image for page_in_scans in in_scans for image in page_in_scans]
     outside_pictures = [
-        [(row_index, row) for row_index, row in enumerate(page.rows) if not _read_in_furniture(row, own, everywhere)]
-        for page, own in zip(pages, in_scans)
+        [(row_index, each) for row_index, each in enumerate(page_judged) if not _read_in_furniture(each.row, own, everywhere)]
+        for page_judged, own in zip(judged, in_scans)
     ]
 
     def without(page_index: int, rows: set[tuple[int, int]]) -> PageRows:
-        """The page without its furniture, `rows` being the rows that are."""
+        """The page without its furniture, `rows` being the judged rows that are."""
+        left = [each for row_index, each in outside_pictures[page_index] if (page_index, row_index) not in rows]
         return replace(
             pages[page_index],
-            rows=tuple(row for row_index, row in outside_pictures[page_index] if (page_index, row_index) not in rows),
+            rows=_lines_left(lines[page_index], left),
             images=tuple(image for image in pages[page_index].images if image not in furniture[page_index]),
         )
 
-    furniture_rows = _furniture_rows(pages, copies)
+    furniture_rows = _furniture_rows(pages, judged, copies)
     left = [without(page_index, furniture_rows) for page_index in range(len(pages))]
     bare = {page_index for page_index, page in enumerate(left) if _says_nothing(page)}
     given_back = _said_on_bare_pages_only(pages, bare, furniture_rows)
@@ -781,9 +824,58 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
         if left[page_index].images:
             left[page_index] = without(page_index, furniture_rows - given_back)
         else:
-            rows = tuple(row for _, row in outside_pictures[page_index] if not _is_page_number(row))
-            left[page_index] = replace(left[page_index], rows=rows)
+            no_number = [each for _, each in outside_pictures[page_index] if each.is_value or not _is_page_number(each.row)]
+            left[page_index] = replace(left[page_index], rows=_lines_left(lines[page_index], no_number))
     return left
+
+
+class _Judged(NamedTuple):
+    """What is looked at on its own as page furniture: a row; or, of a row that holds both, the print,
+    or text typed on its line."""
+
+    row: Row
+    line: int  # index of the page's row that it is, or is some of
+    holds: tuple[Row, ...]  # which of the rows that one was joined from it holds
+    print_beside: int | None = None  # for typed text, the index of the print on its line among the page's judged rows
+    between_print: bool = False  # with print on both sides of it
+    is_value: bool = False  # a number that the print beside it is the label of, so no page number
+
+
+def _judged(rows: tuple[Row, ...]) -> list[_Judged]:
+    """The rows, those that hold both print and typed text each as its print and then its typed text, what
+    of it shares a baseline together. A page number that the two make, as "หน้า" and a typed "2", stays one row."""
+    judged: list[_Judged] = []
+    for number, line in enumerate(rows):
+        typed = tuple(row for row in line.joined_from if not row.pieces)
+        if not (line.printed and typed) or _is_page_number(line):
+            judged.append(_Judged(line, number, line.joined_from))
+            continue
+        print_alone, beside = on_one_line(line.printed), len(judged)
+        judged.append(_Judged(print_alone, number, line.printed))
+        # A number typed at the end of print that ends in the word for "page" is its page number.
+        numbers_the_page = bool(_page_counter(_plain(line))) and not _page_counter(_plain(print_alone))
+        for row in join_on_baselines(typed):
+            holds = row.joined_from or (row,)
+            between = any(line.printed[0].x0 < stretch.x0 < line.printed[-1].x0 for stretch in holds)
+            is_value = bool(_BARE_PAGE_NUMBER.fullmatch(_plain(row))) and not numbers_the_page
+            judged.append(_Judged(row, number, holds, beside, between, is_value))
+    return judged
+
+
+def _lines_left(lines: tuple[Row, ...], left: list[_Judged]) -> tuple[Row, ...]:
+    """The page's rows that hold what is left of it, each with that alone."""
+    by_line: dict[int, list[_Judged]] = {}
+    for each in left:
+        by_line.setdefault(each.line, []).append(each)
+    rows: list[Row] = []
+    for number, left_of_it in by_line.items():
+        line = lines[number]
+        held = {id(row) for each in left_of_it for row in each.holds}
+        rows_left = [row for row in line.joined_from if id(row) in held]
+        if len(rows_left) < len(line.joined_from):
+            line = replace(on_one_line(rows_left), starts_block=line.starts_block, part=line.part)
+        rows.append(line)
+    return tuple(rows)
 
 
 def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: set[tuple[int, int]]) -> set[tuple[int, int]]:
@@ -816,19 +908,23 @@ def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: s
     }
 
 
-def _furniture_rows(pages: list[PageRows], copies: Copies) -> set[tuple[int, int]]:
-    """The rows, as (page index, row index), that are page furniture (see `remove_page_furniture`)."""
-    keys = [[_furniture_key(row, page, number) for row in page.rows] for number, page in enumerate(pages, 1)]
+def _furniture_rows(pages: list[PageRows], judged: list[list[_Judged]], copies: Copies) -> set[tuple[int, int]]:
+    """The rows, as (page index, row index), that are page furniture (see `remove_page_furniture`), the
+    pages' rows being those `judged`."""
+    keys = [
+        [_furniture_key(each, page, number) for each in page_judged]
+        for number, (page, page_judged) in enumerate(zip(pages, judged), 1)
+    ]
     pages_with: dict[str, set[int]] = {}
     for page_index, page_keys in enumerate(keys):
         for key in page_keys:
             if key:
                 pages_with.setdefault(key, set()).add(page_index)
 
-    def on_other_pages(row: Row, key: str, page_index: int) -> bool:
+    def on_other_pages(each: _Judged, key: str, page_index: int) -> bool:
         """Whether the row is on another page too: for a row with no page number, one that is no copy of its own."""
         others = pages_with[key] - {page_index}
-        if _page_counter(" ".join(row.text.split())):
+        if not each.is_value and _page_counter(_plain(each.row)):
             return bool(others)
         return _enough_non_copies(page_index, others, 1, copies)
 
@@ -837,11 +933,41 @@ def _furniture_rows(pages: list[PageRows], copies: Copies) -> set[tuple[int, int
     read_alike = _furniture_read_alike(pages, copies)
     repeated = {
         (page_index, row_index)
-        for page_index, (page, page_keys) in enumerate(zip(pages, keys))
-        for row_index, (row, key) in enumerate(zip(page.rows, page_keys))
-        if key and (_is_counter_only(row) or on_other_pages(row, key, page_index))
+        for page_index, (page_judged, page_keys) in enumerate(zip(judged, keys))
+        for row_index, (each, key) in enumerate(zip(page_judged, page_keys))
+        if key and (_is_counter_only(each.row) or on_other_pages(each, key, page_index))
     }
-    return repeated | read_alike
+    return _with_their_lines(repeated | read_alike, judged, copies)
+
+
+def _with_their_lines(found: set[tuple[int, int]], judged: list[list[_Judged]], copies: Copies) -> set[tuple[int, int]]:
+    """The rows `found` to be page furniture, once what is on one line is looked at together:
+
+    - Text typed beside print that is furniture is furniture too where other pages have it beside theirs,
+      at any height, as the print is found further in than typed text is.
+    - Print stays with text typed beside it that is none: a label on every page, with a value that differs.
+    - Typed text goes from print that is none, as a stamp beside a date; but not from between its words,
+      where it would leave a hole in the sentence.
+    """
+    typed = [
+        (page_index, row_index, each, (page_index, each.print_beside))
+        for page_index, page_judged in enumerate(judged)
+        for row_index, each in enumerate(page_judged)
+        if each.print_beside is not None
+    ]
+    beside_furniture: dict[str, set[int]] = {}  # the pages that have each such text
+    for page_index, _, each, print_beside in typed:
+        if print_beside in found:
+            beside_furniture.setdefault(_says(each, page_index + 1), set()).add(page_index)
+    furniture = set(found)
+    for page_index, row_index, each, print_beside in typed:
+        if print_beside in found:
+            if _enough_non_copies(page_index, beside_furniture[_says(each, page_index + 1)] - {page_index}, 1, copies):
+                furniture.add((page_index, row_index))
+        elif each.between_print:
+            furniture.discard((page_index, row_index))
+    with_a_value = {print_beside for page_index, row_index, _, print_beside in typed if (page_index, row_index) not in furniture}
+    return furniture - with_a_value
 
 
 def _says_nothing(page: PageRows) -> bool:
@@ -891,22 +1017,31 @@ def _repeats(image: PlacedImage, edge: str, others: list[tuple[PlacedImage, str 
     )
 
 
-def _furniture_key(row: Row, page: PageRows, number: int) -> str | None:
+def _furniture_key(judged: _Judged, page: PageRows, number: int) -> str | None:
     """What the row would look like if it were page furniture, or None if it cannot be.
 
     Furniture sits near the top or bottom edge and says something: a row of
-    dashes near the edge is more likely a table cell. Page counters are replaced
-    by their distance from the PDF page number, so "หน้าที่ 2/7" on page 2 and
-    "หน้าที่ 3/7" on page 3 match.
+    dashes near the edge is more likely a table cell.
     """
-    edge = _edge(row.y0, row.y1, page)
-    text = " ".join(row.text.split())
-    if edge is None or not any(char.isalnum() for char in text):
+    edge = _edge(judged.row.y0, judged.row.y1, page)
+    if edge is None or not any(char.isalnum() for char in judged.row.text):
         return None
-    if counter := _page_counter(text):
+    return f"{edge}|{_says(judged, number)}"
+
+
+def _says(judged: _Judged, number: int) -> str:
+    """What the row says on the PDF's page `number`, a page counter replaced by its distance from that
+    number, so "หน้าที่ 2/7" on page 2 and "หน้าที่ 3/7" on page 3 match."""
+    text = _plain(judged.row)
+    if not judged.is_value and (counter := _page_counter(text)):
         offset = int(counter["page"]) - number
-        return f"{edge}|{text[: counter.start()].strip()}|page{offset:+d}"
-    return f"{edge}|{text}"
+        return f"{text[: counter.start()].strip()}|page{offset:+d}"
+    return text
+
+
+def _plain(row: Row) -> str:
+    """The row's text, with single spaces and none at its ends."""
+    return " ".join(row.text.split())
 
 
 def _page_counter(text: str) -> re.Match[str] | None:
@@ -1244,7 +1379,7 @@ def _alike_texts(text: str, other: str) -> bool:
 
 def _is_page_number(row: Row) -> bool:
     """A row that says nothing but a page number, with a word for "page" or without."""
-    return _is_counter_only(row) or bool(_BARE_PAGE_NUMBER.fullmatch(" ".join(row.text.split())))
+    return _is_counter_only(row) or bool(_BARE_PAGE_NUMBER.fullmatch(_plain(row)))
 
 
 def _is_counter_only(row: Row) -> bool:
@@ -1385,7 +1520,7 @@ def _block(
     heading: int | None = None
     if short and group[0].size in levels:
         heading = levels[group[0].size]
-    elif _starts_list_item(text) and not group[0].in_columns:
+    elif _starts_list_item(text) and not _print_in_columns(group[0]):
         item = _BULLET_ITEM.sub("", text)
         uncertain = _uncertain(item, group, misread_abbreviations)
         marks, shown = _marks(item, group, left_out=len(text) - len(item))
@@ -1396,6 +1531,14 @@ def _block(
     if heading is not None:
         return Heading(level=min(heading, DEEPEST_HEADING), text=text, marks=marks), shown
     return Paragraph(text, _uncertain(text, group, misread_abbreviations), marks), shown
+
+
+def _print_in_columns(row: Row) -> bool:
+    """Whether the row is set out in columns by more than text typed far along its line, as a remark is
+    typed beside a clause."""
+    if 0 < len(row.printed) < len(row.joined_from):
+        return any(printed.in_columns for printed in row.printed)
+    return row.in_columns
 
 
 def _marks(text: str, lines: Sequence[Row | CellLine], left_out: int = 0) -> tuple[tuple[Mark, ...], Set[PlacedMark]]:

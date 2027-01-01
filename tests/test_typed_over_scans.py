@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import pymupdf
 import pytest
-from fake_ocr import Askew, FakeEngine, FakePictures, passage_box, scanned_askew
+from fake_ocr import Askew, FakeEngine, FakePictures, Sideways, UpsideDown, passage_box, scanned_askew
 from fake_ocr import Line as ReadLine
 from generate import SYNTHETIC, scanned
 from markdown_reader import page_texts
@@ -178,6 +178,20 @@ def test_paddleocr_loses_no_label_of_a_form_filled_in_by_typing() -> None:
     assert score_page(page, reference).cer < 0.05
 
 
+@pytest.mark.ocr
+def test_paddleocr_finds_each_answer_boxed_apart_at_the_end_of_its_line() -> None:
+    pages = page_texts(convert((SYNTHETIC / "answers-apart-scans.pdf").read_bytes()).output.decode("utf-8"))
+
+    lines = pages[0].split("\n\n")
+    answers = ["101/2569", "สมชาย ใจดี", "คณะวิทยาศาสตร์", "250,000 บาท", "แก้แล้ว"]
+    assert [line for line in lines if any(answer in line for answer in answers)] == [
+        next(line for line in lines if line.endswith(f" {answer}")) for answer in answers
+    ]
+    for number, page in enumerate(pages, start=1):
+        reference = (SYNTHETIC / "answers-apart-scans" / reference_file_name(number)).read_text(encoding="utf-8-sig")
+        assert score_page(page, reference).cer < 0.05, f"page {number}"
+
+
 def test_a_row_whose_spaces_are_taller_than_its_words_is_read() -> None:
     # As in a file of a Thai program, which sets the spaces between words in another size.
     page = pymupdf.open()
@@ -292,3 +306,142 @@ def test_an_answer_of_one_character_stays_on_its_line(line: str) -> None:
     label, answer, *_ = line.split()
 
     assert page_read([label], [typed_in(line, answer)], [line]) == line
+
+
+# Typed text that the engine boxed apart from the print on its line, or did not read at all: it joins the
+# line all the same, whatever its size and however far along the line it lies (ticket 62).
+
+LABEL = "ชื่อผู้รับทุน"
+# Print on the lines under a form's first, so that the page shows more print than typed text.
+UNDER = [Styled(clause, y=300 + 60 * number) for number, clause in enumerate(CLAUSES)]
+
+
+@pytest.mark.parametrize("size", [10, 12, 14, 16, 18, 20])
+@pytest.mark.parametrize("higher", [6, 3, 0, -3, -6])
+def test_an_answer_boxed_apart_from_its_label_comes_after_it(size: float, higher: float) -> None:
+    label = Styled(LABEL, y=TOP)
+    answer = Styled("สมชาย ใจดี", x=220, y=TOP - higher, size=size)
+
+    page = page_read([label, *UNDER], [answer], [label, answer, *UNDER])
+
+    assert page.split("\n\n") == [f"{LABEL} {answer.text}", *CLAUSES]
+
+
+def test_a_remark_typed_in_the_margin_comes_at_the_end_of_its_line() -> None:
+    first, second, third = "ผู้รับทุนตกลงดำเนินงานตามแผนที่กำหนด", "ไว้ในสัญญาฉบับนี้และส่งรายงานทุกหกเดือน", "จนกว่าจะสิ้นสุดโครงการ"
+    lines = [Styled(first, y=300), Styled(second), Styled(third)]
+    remark = Styled("แก้แล้ว", x=LEFT + FONT_SIZE / 2 * len(second) + 10, y=300 + LINE_HEIGHT - 5)
+
+    page = page_read(lines, [remark], [*lines, remark])
+
+    assert page == f"{first}{second} {remark.text}{third}"
+
+
+def test_an_answer_typed_between_two_printed_lines_joins_the_nearer() -> None:
+    lines = [Styled("ชื่อผู้รับทุน", y=300), Styled("หน่วยงานต้นสังกัด", y=318), *(Styled(clause, y=400 + 60 * n) for n, clause in enumerate(CLAUSES))]
+    answer = Styled("สมชาย ใจดี", x=260, y=311)
+
+    page = page_read(lines, [answer], lines)
+
+    assert f"{lines[1].text} {answer.text}" in page
+
+
+def test_a_row_to_sign_on_is_known_by_its_whole_line() -> None:
+    # The signer's name is typed on the line, and the signature lies over the name, clear of the label.
+    label, name = Styled("ลงชื่อ", y=500), Styled("สมชาย ใจดี ผู้รับทุน", x=160, y=497)
+    printed: list[ReadLine] = [*UNDER, label]
+    signature = Picture("signature", 100, 30, x=200, y=455)
+    source = pdf(Scan([*UNDER, label, signature], overlay=[name], dpi=100, colour=True))
+
+    [page] = page_texts(convert(source, ocr=FakeEngine(printed)).output.decode("utf-8"))
+
+    assert page.split("\n\n") == [*CLAUSES, "[ลายเซ็น]", f"{label.text} {name.text}"]
+
+
+def test_a_dash_after_an_answer_is_no_list_marker() -> None:
+    line = "สมชาย ใจดี -ผู้จัดการ"
+
+    assert page_read([Styled("-ผู้จัดการ", x=LEFT + FONT_SIZE / 2 * 11, y=TOP), *UNDER], [typed_in(line, "สมชาย ใจดี")], [line, *UNDER]).startswith(line)
+
+
+def test_text_typed_upright_on_an_upside_down_page_joins_no_line() -> None:
+    # It reads the other way round from the last line, whose end it lies beside, and is at the page's top.
+    lines = [Styled(CLAUSES[0], y=300), Styled(CLAUSES[1], y=642)]
+    received = Styled("รับแล้ว", x=30, y=210)
+    source = pdf(Scan(lines, overlay=[received], dpi=50, upside_down=True))
+
+    [page] = page_texts(convert(source, ocr=FakeEngine(UpsideDown(lines))).output.decode("utf-8"))
+
+    assert page.split("\n\n") == [received.text, *CLAUSES]
+
+
+def test_an_answer_typed_to_read_with_an_upside_down_page_stays_on_its_line() -> None:
+    label = Styled(LABEL, y=200)
+    doc = pymupdf.open(stream=pdf(Scan([label, *UNDER], dpi=50, upside_down=True)), filetype="pdf")
+    width, height = doc[0].rect.br
+    doc[0].insert_text((width - 250, height - 200), "Somchai Jaidee", fontsize=16, fontname="helv", rotate=180)
+
+    [page] = page_texts(convert(doc.tobytes(), ocr=FakeEngine(UpsideDown([label, *UNDER]))).output.decode("utf-8"))
+
+    assert page.split("\n\n") == [f"{LABEL} Somchai Jaidee", *CLAUSES]
+
+
+def test_a_numbered_item_with_text_typed_far_along_its_line_stays_a_list_item() -> None:
+    item = Styled("1. ขอบเขตของการดำเนินงาน", y=TOP)
+    remark = Styled("แก้แล้ว", x=430, y=TOP)
+    source = pdf(Scan([item, *UNDER], overlay=[remark], dpi=50))
+
+    markdown = convert(source, ocr=FakeEngine([item, remark, *UNDER])).output.decode("utf-8")
+
+    assert f"- {item.text} {remark.text}\n" in markdown
+
+
+# Found in the review of pull request #50
+
+
+@pytest.mark.parametrize("lower_starts", [229, 230, 231])
+def test_an_answer_typed_in_two_lines_beside_one_label_is_read_from_the_top_line_down(lower_starts: float) -> None:
+    label = Styled("ที่อยู่ผู้รับทุน", y=200)
+    answer = [Styled("อาคารวิจัย ชั้น 5", x=230, y=192, size=10), Styled("ถนนพหลโยธิน ปทุมธานี", x=lower_starts, y=204, size=10)]
+
+    page = page_read([label, *UNDER], answer, [label, *UNDER])
+
+    assert page.split("\n\n")[0] == f"{label.text} {answer[0].text} {answer[1].text}"
+
+
+def test_typed_text_joins_no_print_that_runs_up_the_page_beside_it() -> None:
+    # A label up the margin, as tall as several lines, its middle level with one of them.
+    margin = Styled("ฉบับสำเนาสำหรับผู้รับทุน", x=40, y=296, turn=90)
+    label = Styled(LABEL, y=205)
+    typed = [Styled("แก้แล้ว", x=250, y=150), Styled("สมชาย ใจดี", x=250, y=205), Styled("ตรวจแล้ว", x=250, y=255)]
+    clauses = [Styled(clause, y=400 + 60 * number) for number, clause in enumerate(CLAUSES)]
+
+    page = page_read([margin, label, *clauses], typed, [margin, label, *clauses])
+
+    blocks = page.split("\n\n")
+    assert "แก้แล้ว" in blocks
+    assert "ตรวจแล้ว" in blocks
+    assert any(f"{LABEL} สมชาย ใจดี" in block for block in blocks)
+
+
+@pytest.mark.parametrize(("printed", "read"), [("-ขอบเขตของงาน", "- ขอบเขตของงาน"), ("(1)ขอบเขตของงาน", "(1) ขอบเขตของงาน")])
+def test_a_list_marker_is_spaced_from_its_word_though_text_is_typed_before_it(printed: str, read: str) -> None:
+    item = Styled(printed, x=120, y=TOP)
+    typed = Styled("ตรวจแล้ว", x=36, y=TOP, size=12)
+
+    assert page_read([item, *UNDER], [typed], [item, *UNDER]).split("\n\n")[0] == f"{typed.text} {read}"
+
+
+@pytest.mark.parametrize(("rotate", "joins"), [(90, True), (270, False)])
+def test_text_typed_on_a_sideways_page_joins_a_line_only_when_it_reads_the_same_way(rotate: int, joins: bool) -> None:
+    lines = [Styled(LABEL, y=200), *UNDER]
+    doc = pymupdf.open(stream=pdf(Scan(lines, dpi=50, sideways=90)), filetype="pdf")
+    # Up the page as shown from 250 points along the label's line, or down it to there.
+    along = doc[0].rect.height - 250
+    at = (200, along) if rotate == 90 else (190, along - 110)
+    doc[0].insert_text(at, "Somchai Jaidee", fontsize=16, fontname="helv", rotate=rotate)
+
+    [page] = page_texts(convert(doc.tobytes(), ocr=FakeEngine(Sideways(lines, 90))).output.decode("utf-8"))
+
+    assert "Somchai Jaidee" in page
+    assert (f"{LABEL} Somchai Jaidee" in page) == joins
