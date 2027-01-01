@@ -6,7 +6,7 @@
 
 **Blocked by:** none. The user chose to do it after ticket 62, and to deploy the two together.
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Found by:** the grilling of ticket 62, on 2027-01-01, on made-up forms. The rule is older than that work.
 

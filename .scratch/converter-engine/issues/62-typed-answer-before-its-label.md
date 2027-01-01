@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Found by:** ticket 61, on 2027-01-01, on made-up forms. The rule is older than that work.
 
