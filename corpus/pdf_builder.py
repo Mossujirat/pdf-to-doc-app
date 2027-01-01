@@ -13,7 +13,8 @@ A page is a list of lines, drawn top to bottom:
 A `Scan` page is an image of its lines, as a scanner makes. Its `overlay` lines are
 drawn over the image as text: a stamped header, a typed note, or the visible text layer
 of a scan made searchable. A `searchable` scan also holds its lines as text no one sees,
-as OCR software writes them: drawn invisible over the image, or under it.
+as OCR software writes them: drawn invisible over the image, or under it. Its `hidden` lines
+are that text when the software missed some of the print.
 A sideways scan prints its lines on a landscape sheet set a quarter turn on the page.
 
 A `Rotated` page is stored on its side, or upside down, and turned upright by the page's
@@ -170,6 +171,7 @@ class Scan:
     upside_down: bool = False
     landscape: bool = False  # the page itself is A4 on its side, its lines laid out across it
     searchable: Literal["over", "under"] | None = None  # where its lines are hidden as text, if they are
+    hidden: Sequence[Line] | None = None  # what a searchable scan hides as text, if not all of its lines
     colour: bool = False  # scanned in colour, as every scan of the sample contracts is, rather than grey
 
 
@@ -225,13 +227,14 @@ def pdf(*pages: Sequence[Line] | Scan | Rotated | Drawn | Pasted, font_file: Pat
         else:
             page = doc.new_page()
         if isinstance(content, Scan):
+            hidden = content.lines if content.hidden is None else content.hidden
             if content.searchable == "under":
-                _draw_lines(page, content.lines, font_file)
+                _draw_lines(page, hidden, font_file)
             # On a rotated page the image is stored on its side, filling the stored page.
             stored = page.rect * page.derotation_matrix
             page.insert_image(stored, stream=_scanned_image(content, font_file, page.rotation))
             if content.searchable == "over":
-                _draw_lines(page, content.lines, font_file, invisible=True)
+                _draw_lines(page, hidden, font_file, invisible=True)
             _draw_lines(page, content.overlay, font_file)
         else:
             _draw_lines(page, content, font_file)

@@ -13,7 +13,7 @@ import pytest
 from docx_reader import A4, InlineImage, Layout, block_text, inline_images, page_texts, read_docx
 from fake_ocr import FakeEngine
 from generate import CLAUSES, SIGNATURE, SIGNATURE_LINE
-from pdf_builder import TOP, Drawn, Grid, Line, Pasted, Picture, Rotated, Scan, Styled, highlighted, pdf, remapped
+from pdf_builder import LINE_HEIGHT, TOP, Drawn, Grid, Line, Pasted, Picture, Rotated, Scan, Styled, highlighted, pdf, remapped
 from word_builder import PageBreak, document
 
 from pdf_to_doc import ConversionResult, Opened, Progress, convert
@@ -231,6 +231,21 @@ def test_hidden_text_makes_no_heading_and_a_hidden_header_over_every_scan_is_lef
 
     kept = "[หน้าสแกน]\n\nภาคผนวกแนบท้ายสัญญา\n\n" + "".join(CLAUSES)
     assert markdown_pages(result) == ["ข้อความของสัญญา", kept, kept]
+
+
+@pytest.mark.parametrize("searchable", [None, "over"], ids=["a scan", "a searchable scan"])
+def test_a_form_with_much_typed_over_its_scan_is_kept(searchable: Literal["over"] | None) -> None:
+    labels = ["ชื่อผู้รับทุน", "หน่วยงาน", "โครงการ", "หมายเหตุ"]
+    answers = [Styled(CLAUSES[0], x=190, y=TOP + LINE_HEIGHT * line) for line in range(len(labels))]
+    engine = FakeEngine()
+
+    result = convert(pdf(Scan(labels, overlay=answers, dpi=150, searchable=searchable)), ocr=engine, keep_images=True)
+
+    [page] = markdown_pages(result)
+    assert [summary.kind for summary in result.summary.pages] == ["kept"]
+    assert page.startswith("[หน้าสแกน]\n\n")
+    assert page.count(CLAUSES[0]) == len(answers)
+    assert engine.images == []
 
 
 # What a reader sees is not hidden

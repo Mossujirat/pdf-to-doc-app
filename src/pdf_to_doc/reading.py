@@ -1,11 +1,11 @@
 """Reads a PDF page by page: a text page from its text layer, an OCR page with the OCR engine.
 
-A page whose text layer is there but cannot be trusted is also an OCR page. With images
-kept, a scan is kept as an image of the page instead, and not read at all. An OCR page
-that is not a scan, such as a page a PDF printer drew as shapes, is rendered from the PDF,
-crisp, and softened before it is read; its pictures are hidden from OCR and become
-placeholders, or are kept, as on a text page. A scan's pictures are part of its image: a
-picture finder finds them there, and they become placeholders.
+A page whose text layer cannot be trusted, or leaves out print that the page shows, is also an
+OCR page. With images kept, a scan is kept as an image of the page instead, and not read at all.
+An OCR page that is not a scan, such as a page a PDF printer drew as shapes, is rendered from
+the PDF, crisp, and softened before it is read; its pictures are hidden from OCR and become
+placeholders, or are kept, as on a text page. A scan's pictures are part of its image: a picture
+finder finds them there, and they become placeholders.
 """
 
 from collections.abc import Callable, Sequence
@@ -16,14 +16,15 @@ import numpy.typing as npt
 import pymupdf
 
 from pdf_to_doc.columns import in_reading_order
-from pdf_to_doc.layout import EDGE_BAND, PageRows, PlacedImage, Row, body_text_share, page_content
+from pdf_to_doc.layout import EDGE_BAND, Box, PageRows, PlacedImage, Row, body_text_share, page_content
 from pdf_to_doc.marks import marks_hidden, page_marks
-from pdf_to_doc.model import Document, KeptImage, Page, PageKind, Placeholder
+from pdf_to_doc.model import LARGEST_PAGE, Document, KeptImage, Page, PageKind, Placeholder
 from pdf_to_doc.notes import page_notes
 from pdf_to_doc.ocr import OcrEngine, PageImage, read_page, render, softened
 from pdf_to_doc.pdf_images import kept_page, pictures_hidden
 from pdf_to_doc.pdf_text import kept_pictures, text_rows
 from pdf_to_doc.pictures import NoPictures, PictureFinder
+from pdf_to_doc.print_left_out import pixels_of, shows_uncovered_print
 from pdf_to_doc.progress import Progress
 from pdf_to_doc.validation import trusted
 
@@ -32,7 +33,8 @@ from pdf_to_doc.validation import trusted
 # body, and the body shows more outside that text than the text itself covers:
 # a scan, or text drawn as shapes. Text over a scan, such as a stamp, a note or
 # a caption, is then still taken from the text layer. A text layer covering more
-# than this share of the page is the page's text, as on a scan made searchable.
+# than this share of the page is the page's text, as on a scan made searchable,
+# unless it leaves print out (see `_leaves_print_out`).
 _OCR_MAX_TEXT_SHARE = 0.05
 # What the body shows is measured on a low-resolution grey render, of 50 dpi: a
 # pixel lighter than this grey level counts as blank paper.
@@ -49,6 +51,13 @@ _PICTURE_OF_A_PAGE = 0.25
 # alone on a page. On the sample contracts, a scan's images held all of its ink, and a page
 # drawn as shapes held 8% of it in pictures at most.
 _NOTHING_BUT_PICTURES = 0.98
+# A page's text layer leaves print out when a picture of a page lies behind it and shows a line of
+# print that no text lies on: a form with typed answers, or a scan made searchable with gaps in
+# its hidden text. Here all the page's images count as one picture, as some scanners store a page
+# in strips. It lies behind the text when at least this share of the text lies on it, unlike a
+# picture beside the text of a page. Print is looked for at this resolution.
+_TEXT_ON_THE_PICTURE = 0.5
+_PRINT_DPI = 100
 # A scan made searchable hides the text of its picture: drawn invisible, or under an
 # opaque image drawn after it. Text is under an image when this share of its box lies
 # in the image's, nearly all, as a glyph's box reaches a little past what it draws; a row
@@ -160,28 +169,29 @@ def _page_image(page: pymupdf.Page, rows: PageRows, crisp: bool) -> PageImage:
 
 def _kind(page: pymupdf.Page, rows: PageRows, untrusted: bool, keep_images: bool) -> PageKind:
     """How the page is read. With images kept, a scan (see `_is_scan`) is not read at all.
-    Otherwise a page is read from its text layer, unless that cannot be trusted, or covers
-    little of the body while the body shows more outside it; then it is read with OCR."""
+    Otherwise a page is read from its text layer, unless that cannot be trusted, covers little of
+    the body while the body shows more outside it, or leaves out print; then it is read with OCR."""
     if keep_images and _is_scan(page, rows):
         return "kept"
     if untrusted:
         return "ocr"
-    return "text" if _ink_needing_ocr(page, rows) is None else "ocr"
+    return "text" if _ink_needing_ocr(page, rows) is None and not _leaves_print_out(page, rows) else "ocr"
 
 
 def _is_scan(page: pymupdf.Page, rows: PageRows) -> bool:
     """Whether the page is a scan: judged by the text a reader sees on it, it would be read with
-    OCR, and what it shows outside that text lies mostly in its images. So a scan made searchable
-    is one too, and so is a scan whose text layer cannot be trusted."""
+    OCR, and what it shows outside that text lies mostly in its images, or a picture of a page behind
+    that text shows print besides. So a scan made searchable is one too, and so are a form with much
+    typed over it and a scan whose text layer cannot be trusted."""
     shown = _shown(page, rows)
     inked = _ink_needing_ocr(page, shown)
-    return inked is not None and _in_a_picture_of_a_page(inked, shown)
+    return (inked is not None and _in_a_picture_of_a_page(inked, shown)) or _leaves_print_out(page, shown)
 
 
 def _ink_needing_ocr(page: pymupdf.Page, rows: PageRows) -> npt.NDArray[np.bool_] | None:
     """What the page shows outside the rows, as `_ink_beyond_text` finds it, when that makes it a page
     to read with OCR: the rows cover little of the body, and the body shows more outside them than
-    they cover. None when the rows are the page's text."""
+    they cover. None when the rows cover enough to be the page's text."""
     text = body_text_share(rows)
     if text >= _OCR_MAX_TEXT_SHARE:
         return None
@@ -232,14 +242,44 @@ def _ink_beyond_text(page: pymupdf.Page, rows: PageRows) -> npt.NDArray[np.bool_
     """Which pixels of a low-resolution render of the page are drawn on outside the text layer's
     rows and tables: images, drawings, and text drawn as shapes."""
     zoom = _DRAWN_ZOOM  # pixels per point
-    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False)
-    pixels = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
-    inked = pixels < _BLANK
-    covered = [(row.x0, row.y0, row.x1, row.y1) for row in rows.rows]
-    covered += [(0.0, table.top, rows.width, table.bottom) for table in rows.tables]
-    for x0, y0, x1, y1 in covered:
-        inked[int(y0 * zoom) : int(y1 * zoom) + 1, int(x0 * zoom) : int(x1 * zoom) + 1] = False
+    inked = _in_grey(page, zoom) < _BLANK
+    for box in _covered(rows):
+        inked[pixels_of(box, zoom)] = False
     return inked
+
+
+def _in_grey(page: pymupdf.Page, zoom: float) -> npt.NDArray[np.uint8]:
+    """The page as shown, in grey, `zoom` pixels to the point."""
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False)
+    return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, : pix.width]
+
+
+def _covered(rows: PageRows) -> list[Box]:
+    """Where the text layer's rows and tables lie on the page."""
+    covered = [(row.x0, row.y0, row.x1, row.y1) for row in rows.rows]
+    return covered + [(0.0, table.top, rows.width, table.bottom) for table in rows.tables]
+
+
+def _leaves_print_out(page: pymupdf.Page, rows: PageRows) -> bool:
+    """Whether a picture of a page lies behind the rows and tables, and its body shows a line of print that
+    none of them lies on. Print between two stretches of a row lies under its spaces alone, so it counts."""
+    shape = (int(rows.height * _DRAWN_ZOOM) + 1, int(rows.width * _DRAWN_ZOOM) + 1)
+    pictured = _pictured(shape, rows.images)
+    if _body(pictured).mean() < _PICTURE_OF_A_PAGE:
+        return False
+    stretches = tuple(stretch for row in rows.rows for stretch in row.stretches or (row,))
+    covered = _covered(replace(rows, rows=stretches))
+    text = np.zeros(shape, dtype=np.bool_)
+    for box in covered:
+        text[pixels_of(box, _DRAWN_ZOOM)] = True
+    if (text & pictured).sum() < _TEXT_ON_THE_PICTURE * text.sum():
+        return False
+    # A page larger than Word takes is drawn smaller, or it could fill the memory.
+    zoom = _PRINT_DPI / 72 * min(1.0, LARGEST_PAGE / max(rows.width, rows.height))
+    grey = _in_grey(page, zoom)
+    scanned = _pictured(grey.shape, rows.images, zoom)
+    band = EDGE_BAND * rows.height
+    return shows_uncovered_print(grey, zoom, scanned, covered, band, rows.height - band)
 
 
 def _in_a_picture_of_a_page(inked: npt.NDArray[np.bool_], rows: PageRows) -> bool:
@@ -254,12 +294,13 @@ def _in_a_picture_of_a_page(inked: npt.NDArray[np.bool_], rows: PageRows) -> boo
     return bool(in_a_page >= _SCAN_INK_IN_IMAGES * ink.sum() or (ink & pictured).sum() >= _NOTHING_BUT_PICTURES * ink.sum())
 
 
-def _pictured(shape: tuple[int, ...], images: Sequence[PlacedImage]) -> npt.NDArray[np.bool_]:
-    """Which pixels of a low-resolution render of the page, as `_ink_beyond_text` makes it, the images cover."""
+def _pictured(
+    shape: tuple[int, ...], images: Sequence[PlacedImage], zoom: float = _DRAWN_ZOOM
+) -> npt.NDArray[np.bool_]:
+    """Which pixels of a render of the page, `zoom` of them to the point, the images cover."""
     pictured = np.zeros(shape, dtype=np.bool_)
     for image in images:
-        top, bottom, left, right = (int(edge * _DRAWN_ZOOM) for edge in (image.top, image.bottom, image.x0, image.x1))
-        pictured[top : bottom + 1, left : right + 1] = True
+        pictured[pixels_of((image.x0, image.top, image.x1, image.bottom), zoom)] = True
     return pictured
 
 
