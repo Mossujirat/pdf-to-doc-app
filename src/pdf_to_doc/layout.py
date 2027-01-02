@@ -241,6 +241,9 @@ class Row:
     # It is from the text layer, and the page hides it, as a scan made searchable does: it repeats the scan's
     # print, and nobody typed it. Told on OCR pages and kept pages only.
     hidden: bool = field(default=False, compare=False)
+    # Where it lies on the page as shown, when it is from the text layer and was moved to lie among what OCR
+    # read: on a page turned to be read, that is elsewhere.
+    shown_at: Box | None = field(default=None, compare=False)
 
     @property
     def box(self) -> Box:
@@ -741,6 +744,11 @@ def on_one_line(rows: Sequence[Row]) -> Row:
     )
 
 
+def _box_around(box: Box, other: Box) -> Box:
+    """The box that holds both."""
+    return min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
+
+
 def _joined(previous: Row, row: Row) -> Row:
     """The two rows as one, `row` after `previous` on its line."""
     before = f"{previous.text.rstrip()} "
@@ -758,6 +766,7 @@ def _joined(previous: Row, row: Row) -> Row:
         box_height=max((height for height in (previous.box_height, row.box_height) if height), default=None),
         joined_from=(previous.joined_from or (previous,)) + (row.joined_from or (row,)),
         hidden=previous.hidden and row.hidden,
+        shown_at=_box_around(previous.shown_at, row.shown_at) if previous.shown_at and row.shown_at else None,
     )
 
 
@@ -1019,7 +1028,8 @@ def _typed_answers(
     Beside a letterhead, typed text is a stamp wherever it was placed (see `_at_one_height`). Typed page
     numbers are told by their numbers, and text that a scan made searchable hides is its print: neither is
     an answer."""
-    same_text: dict[str, list[tuple[int, _Place]]] = {}  # what each row of the text layer says, and where it lies on which pages
+    # What the rows of the text layer say, and where each lies on which pages: many lie in the very same place.
+    same_text: dict[str, dict[_Place, set[int]]] = {}
     # Each such text beside print that is furniture, in the page's upper or lower half, and where that print lies.
     prints: dict[tuple[str, bool], list[tuple[int, float]]] = {}
     typed: list[tuple[int, int, _Judged]] = []
@@ -1029,8 +1039,9 @@ def _typed_answers(
             if each.row.pieces:
                 continue
             text = _says(each, page_index + 1)
-            same_text.setdefault(text, []).append((page_index, _place_as_shown(each.row, page)))
-            if page.kind == "text" or each.row.hidden or _numbers_a_page(each):
+            same_text.setdefault(text, {}).setdefault(_place_as_shown(each.row, page), set()).add(page_index)
+            may_be_furniture = (page_index, row_index) in found or (page_index, each.print_beside) in found
+            if not may_be_furniture or page.kind == "text" or each.row.hidden or _numbers_a_page(each):
                 continue
             typed.append((page_index, row_index, each))
             if each.print_beside is not None and (page_index, each.print_beside) in found:
@@ -1040,16 +1051,15 @@ def _typed_answers(
                 prints.setdefault((text, middle < 0.5), []).append((page_index, middle))
     beside_letterheads = {key for key, lie_at in prints.items() if _at_one_height(lie_at, copies)}
 
+    @cache
+    def pages_in_place(text: str, place: _Place) -> set[int]:
+        return {page_index for other, there in same_text[text].items() if _in_the_same_place(place, other) for page_index in there}
+
     def a_stamp(page_index: int, row_index: int, each: _Judged) -> bool:
         key = beside.get((page_index, row_index))
         if key in beside_letterheads:
             return True
-        place = _place_as_shown(each.row, pages[page_index])
-        in_its_place = {
-            other
-            for other, other_place in same_text[_says(each, page_index + 1)]
-            if other != page_index and _in_the_same_place(place, other_place)
-        }
+        in_its_place = pages_in_place(_says(each, page_index + 1), _place_as_shown(each.row, pages[page_index])) - {page_index}
         beside_content = each.print_beside is not None and key is None
         enough = _STAMPED_BESIDE_CONTENT_PAGES if beside_content else _STAMPED_PAGES
         return _enough_non_copies(page_index, in_its_place, enough - 1, copies)
@@ -1083,11 +1093,10 @@ class _Place(NamedTuple):
 
 
 def _place_as_shown(row: Row, page: PageRows) -> _Place:
-    """Where a row of the text layer lies on the page as shown. On a page turned to be read, such a row
-    keeps its share of the page's width and height."""
+    """Where a row of the text layer lies on the page as shown."""
     width, height = (page.height, page.width) if page.turn % 180 else (page.width, page.height)
-    across, down = width / page.width, height / page.height
-    return _Place(_Along(row.x0 * across, row.x1 * across, width), _Along(row.y0 * down, row.y1 * down, height))
+    x0, y0, x1, y1 = row.shown_at or row.box
+    return _Place(_Along(x0, x1, width), _Along(y0, y1, height))
 
 
 def _in_the_same_place(place: _Place, other: _Place) -> bool:

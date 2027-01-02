@@ -770,3 +770,50 @@ def test_an_answer_stays_beside_its_label_though_a_footer_has_the_same_text_stam
     pages = stamped_over(*([answer, (footer, Styled(NAME, x=300 + 25 * number, y=800))] for number, answer in enumerate(answers)))
 
     assert pages == [f"ผู้ลงนาม {NAME}"] * 3
+
+
+# Found in the reviews of pull request #53
+
+
+def typed_along_the_print(turn: Literal[90, 270], *lines: tuple[str, float]) -> list[str]:
+    """What the Markdown of sideways scans says beside their bodies, each with a line of print, or none, and
+    an answer typed on it to read with the print: always as far along its line, and as far down the turned
+    page as given."""
+    pages: list[Scan] = []
+    read: list[Sideways] = []
+    for number, (printed, down) in enumerate(lines, 1):
+        shown = Styled(NAME, x=down if turn == 90 else 595 - down, y=842 - 740 if turn == 90 else 740, turn=turn)
+        line = [Styled(printed, x=600, y=down)] if printed else []
+        on_the_page = [Styled(BODIES[number - 1], y=150), *line]
+        pages.append(Scan(on_the_page, overlay=[shown], dpi=50, sideways=turn))
+        read.append(Sideways([*on_the_page, Styled(NAME, x=740, y=down)], turn))
+    texts = page_texts(convert(pdf(*pages), ocr=FakeEngine(*read)).output.decode("utf-8"))
+    return [" ".join(text for text in page.split("\n\n") if text not in BODIES) for page in texts]
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_an_answer_typed_along_the_print_of_sideways_scans_stays_on_other_lines(turn: Literal[90, 270]) -> None:
+    lines = list(zip(LABELS[:3], (250.0, 350.0, 450.0)))
+
+    assert typed_along_the_print(turn, *lines) == [f"{label} {NAME}" for label in LABELS[:3]]
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_a_stamp_typed_along_the_print_of_sideways_scans_goes_from_one_place(turn: Literal[90, 270]) -> None:
+    assert typed_along_the_print(turn, *((label, 250) for label in LABELS[:3])) == LABELS[:3]
+
+
+def test_a_value_typed_many_times_on_every_page_is_looked_at_quickly() -> None:
+    def printed(text: str, y: float) -> Row:
+        return Row(text, 72, y, 300, y + 16, 12, pieces=(Piece(text, 1.0),), box_height=16)
+
+    def page(number: int) -> PageRows:
+        lines = [(printed(f"ข้อที่ {at} ของหน้า {number}", 30 + 38 * at), Row("ใช่", 400, 38 + 38 * at, 420, 50 + 38 * at, 12)) for at in range(20)]
+        return PageRows(rows=tuple(row for line in lines for row in line), width=595, height=842, kind="ocr")
+
+    pages = [page(number) for number in range(150)]
+    start = time.perf_counter()
+    remove_page_furniture(pages)
+
+    # About half a second here. Each of the values compared with every other took 13 seconds.
+    assert time.perf_counter() - start < 5

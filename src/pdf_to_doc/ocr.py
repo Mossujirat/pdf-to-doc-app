@@ -1054,8 +1054,9 @@ def _turned_image(image: PlacedImage, turn: int, page: PageRows) -> PlacedImage:
 
 
 def _placed(row: Row, across: float, down: float) -> Row:
-    """The row moved to the same share of a page `across` times as wide and `down` times as tall."""
-    return replace(row, x0=row.x0 * across, y0=row.y0 * down, x1=row.x1 * across, y1=row.y1 * down)
+    """The row of the page as shown moved to the same share of a page `across` times as wide and `down`
+    times as tall."""
+    return replace(row, shown_at=row.box, x0=row.x0 * across, y0=row.y0 * down, x1=row.x1 * across, y1=row.y1 * down)
 
 
 def _row(line: list[TextBox], scale: float, size: float) -> Row:
