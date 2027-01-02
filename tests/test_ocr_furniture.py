@@ -4,9 +4,10 @@ repeats is kept."""
 
 import time
 from collections.abc import Sequence
+from typing import Literal
 
 import pytest
-from fake_ocr import Boxed, FakeEngine, Line, Unsure
+from fake_ocr import Boxed, FakeEngine, Line, Sideways, Unsure
 from markdown_reader import page_texts
 from pdf_builder import FONT_SIZE, Grid, Scan, Styled, laid_out_grid, pdf
 
@@ -570,3 +571,202 @@ def test_a_header_read_in_boxes_of_two_heights_around_typed_text_is_as_tall_as_t
     )
 
     assert pages == BODIES[:4]
+
+
+# Typed text that repeats near an edge is told from a stamp by its place: an answer repeats in other places
+
+NAME = "สมชาย ใจดี"
+DATES = ["วันที่ 5 มกราคม 2570", "วันที่ 17 มีนาคม 2570", "วันที่ 30 มิถุนายน 2570", "วันที่ 8 สิงหาคม 2570"]
+LABELS = ["ชื่อผู้รับทุน", "ผู้ลงนาม", "ผู้ขอรับทุน", "หัวหน้าโครงการ"]
+
+
+def typed_at(*lines: tuple[str, str, float, float]) -> list[str]:
+    """What the Markdown of scans says beside their bodies. Each scan has one printed line near an edge and
+    text typed on it: the print, or nothing for typed text alone on its line, the typed text, how far along
+    the line it starts, and how far down the page the line is."""
+    typed = [Styled(text, x=x, y=y) for _, text, x, y in lines]
+    read = [
+        [*([Styled(printed, y=y)] if printed else []), text, body(number)]
+        for number, ((printed, _, _, y), text) in enumerate(zip(lines, typed), 1)
+    ]
+    pages = scans(*read, overlays=[[text] for text in typed])
+    return ["\n\n".join(text for text in page.split("\n\n") if text not in BODIES) for page in pages]
+
+
+@pytest.mark.parametrize("edge", [0, 730])
+@pytest.mark.parametrize("pages", [2, 3, 4])
+def test_an_answer_repeated_in_other_places_beside_labels_that_differ_stays(pages: int, edge: float) -> None:
+    lines = [(label, NAME, 200 + 15 * number, 80 + edge - 14 * number) for number, label in enumerate(LABELS[:pages])]
+
+    assert typed_at(*lines) == [f"{label} {NAME}" for label in LABELS[:pages]]
+
+
+def test_an_answer_in_one_place_on_two_forms_with_labels_that_differ_stays() -> None:
+    assert typed_at(*((label, NAME, 200, 60) for label in LABELS[:2])) == [f"{label} {NAME}" for label in LABELS[:2]]
+
+
+@pytest.mark.parametrize("y", [50, 800])
+@pytest.mark.parametrize("pages", [3, 4])
+def test_a_stamp_in_one_place_on_three_pages_goes_from_beside_print_that_differs(pages: int, y: float) -> None:
+    # Real stamps move a little: one on 87 scans of a sample moved by up to 6.8 points.
+    assert typed_at(*((date, STAMP, 420, y + 3 * number) for number, date in enumerate(DATES[:pages]))) == DATES[:pages]
+
+
+@pytest.mark.parametrize("edge", [0, 730])
+@pytest.mark.parametrize("pages", [2, 3, 4])
+def test_an_answer_repeated_in_other_places_beside_one_label_stays_with_it(pages: int, edge: float) -> None:
+    lines = [("วันที่", "5 มกราคม 2570", 200, 80 + edge - 14 * number) for number in range(pages)]
+
+    assert typed_at(*lines) == ["วันที่ 5 มกราคม 2570"] * pages
+
+
+@pytest.mark.parametrize("y", [50, 800])
+def test_a_letterhead_goes_from_two_pages_with_the_stamp_in_one_place_beside_it(y: float) -> None:
+    assert typed_at(*[(LETTERHEAD, STAMP, 420, y)] * 2) == ["", ""]
+
+
+@pytest.mark.parametrize("y", [50, 800])
+@pytest.mark.parametrize("pages", [3, 4])
+def test_a_letterhead_at_one_height_goes_with_the_stamp_placed_by_hand_beside_it(pages: int, y: float) -> None:
+    lines = [(LETTERHEADS[number % 3], STAMP, 420 - 25 * number, y) for number in range(pages)]
+
+    assert typed_at(*lines) == [""] * pages
+
+
+@pytest.mark.parametrize("edge", [0, 730])
+@pytest.mark.parametrize("pages", [2, 3, 4])
+def test_an_answer_alone_on_its_line_repeated_in_other_places_stays(pages: int, edge: float) -> None:
+    lines = [("", f"( {NAME} )", 300 + 15 * number, 80 + edge - 14 * number) for number in range(pages)]
+
+    assert typed_at(*lines) == [f"( {NAME} )"] * pages
+
+
+@pytest.mark.parametrize("y", [50, 800])
+@pytest.mark.parametrize("pages", [2, 3, 4])
+def test_a_stamp_alone_on_its_line_in_one_place_goes(pages: int, y: float) -> None:
+    assert typed_at(*(("", STAMP, 420, y + 3 * number) for number in range(pages))) == [""] * pages
+
+
+def test_an_answer_moved_only_across_the_page_stays() -> None:
+    assert typed_at(("", NAME, 100, 60), ("", NAME, 300, 60)) == [NAME, NAME]
+
+
+@pytest.mark.parametrize("y", [50, 800])
+def test_page_numbers_typed_in_other_places_are_still_removed(y: float) -> None:
+    assert typed_at(*(("", f"หน้า {number}/3", 150 * number, y) for number in (1, 2, 3))) == ["", "", ""]
+
+
+def test_an_answer_repeated_near_the_edge_of_a_form_filled_in_twice_stays() -> None:
+    answers = [Styled(f"( {NAME} )", x=300, y=770), Styled("5 มกราคม 2570", x=200, y=800)]
+    clauses = [Styled(text, y=BODY_TOP + 60 * number) for number, text in enumerate(BODIES)]
+    page = [*clauses, answers[0], Styled("วันที่", y=800), answers[1]]
+
+    assert scans(page, page, overlays=[answers] * 2) == ["\n\n".join([*BODIES, f"( {NAME} )", "วันที่ 5 มกราคม 2570"])] * 2
+
+
+@pytest.mark.parametrize("printed", [DATES, [LETTERHEAD] * 2])
+def test_page_numbers_typed_beside_print_in_other_places_are_still_removed(printed: list[str]) -> None:
+    lines = [(text, f"หน้า {number}/2", 380 + 50 * number, 50) for number, text in enumerate(printed[:2], 1)]
+
+    assert typed_at(*lines) == ([""] * 2 if printed[0] == LETTERHEAD else printed[:2])
+
+
+# Where a stamp lies on pages of other sizes, in the distances a program keeps when it stamps them all
+
+
+@pytest.mark.parametrize("y", [30, 560])
+@pytest.mark.parametrize("from_the_right", [True, False])
+def test_a_stamp_the_same_distance_from_the_edges_goes_from_pages_of_other_sizes(from_the_right: bool, y: float) -> None:
+    def stamp(width: float, height: float) -> Styled:
+        return Styled(STAMP, x=width - 150 if from_the_right else 60, y=y if y < 300 else height - (595 - y))
+
+    upright, on_its_side = stamp(595, 842), stamp(842, 595)
+    source = pdf(
+        Scan([BODIES[0]], overlay=[upright], dpi=50), Scan([BODIES[1]], overlay=[on_its_side], dpi=50, landscape=True)
+    )
+
+    result = convert(source, ocr=FakeEngine([upright, body(1)], [on_its_side, body(2)]))
+
+    assert page_texts(result.output.decode("utf-8")) == BODIES[:2]
+
+
+def test_an_answer_in_other_places_on_an_upright_and_a_sideways_page_stays() -> None:
+    answers = [Styled(NAME, x=100, y=40), Styled(NAME, x=350, y=40)]
+    source = pdf(
+        Scan([BODIES[0]], overlay=[answers[0]], dpi=50), Scan(BODIES[1:4], overlay=[answers[1]], dpi=50, sideways=90)
+    )
+    engine = FakeEngine([answers[0], body(1)], Sideways(BODIES[1:4], 90, shown=[answers[1]]))
+
+    first, second = page_texts(convert(source, ocr=engine).output.decode("utf-8"))
+
+    assert NAME in first and NAME in second
+
+
+@pytest.mark.parametrize("typed", [[STAMP] * 2, ["หน้า 1/3", "หน้า 3/3"]])
+def test_a_stamp_beside_a_letterhead_goes_when_another_page_has_it_alone_on_its_line(typed: list[str]) -> None:
+    first, last = (Styled(text, x=420, y=50) for text in typed)
+    letterhead = Styled(LETTERHEAD, y=50)
+
+    pages = scans([letterhead, first, body(1)], [letterhead, body(2)], [last, body(3)], overlays=[[first], [], [last]])
+
+    assert pages == BODIES[:3]
+
+
+def test_a_page_left_with_only_a_repeated_answer_keeps_the_lines_it_would_have_without_it() -> None:
+    # The pages say nothing but lines near their edges, so they keep them; the answer makes them no fuller.
+    answers = [Styled(NAME, x=200, y=60), Styled(NAME, x=320, y=75)]
+    certified = Styled("รับรองสำเนาถูกต้อง", y=800)
+
+    pages = scans(*([answer, certified] for answer in answers), overlays=[[answer] for answer in answers])
+
+    assert pages == [f"{NAME}\n\n{certified.text}"] * 2
+
+
+# Found in the review of ticket 65
+
+
+@pytest.mark.parametrize("turn", [90, 270])
+def test_a_stamp_the_same_distance_from_the_corner_goes_from_a_landscape_and_a_sideways_page(turn: Literal[90, 270]) -> None:
+    stamp = Styled(STAMP, x=60, y=30)
+    table = BODIES[1:4]
+    source = pdf(
+        Scan([BODIES[0]], overlay=[stamp], dpi=50, landscape=True), Scan(table, overlay=[stamp], dpi=50, sideways=turn)
+    )
+
+    first, second = page_texts(
+        convert(source, ocr=FakeEngine([stamp, body(1)], Sideways(table, turn, shown=[stamp]))).output.decode("utf-8")
+    )
+
+    assert first == BODIES[0]
+    assert STAMP not in second
+
+
+def stamped_over(*stamped: list[tuple[str, Styled]]) -> list[str]:
+    """What the Markdown of scans says beside their bodies, each scan with lines of print and the text typed on each."""
+    pages = scans(
+        *(
+            [*(each for printed, typed in lines for each in (Styled(printed, y=typed.y), typed)), body(number)]
+            for number, lines in enumerate(stamped, 1)
+        ),
+        overlays=[[typed for _, typed in lines] for lines in stamped],
+    )
+    return ["\n\n".join(text for text in page.split("\n\n") if text not in BODIES) for page in pages]
+
+
+def test_a_letterhead_goes_with_its_stamp_though_a_footer_has_the_same_one() -> None:
+    footer = "สำนักงานใหญ่ กรุงเทพมหานคร"
+
+    def page(number: int) -> list[tuple[str, Styled]]:
+        return [(LETTERHEAD, Styled(STAMP, x=420 - 25 * number, y=50)), (footer, Styled(STAMP, x=300 + 25 * number, y=800))]
+
+    # The footer is on two pages only, its stamp in another place on each.
+    assert stamped_over(page(0)[:1], page(1), page(2)) == ["", f"{footer} {STAMP}", f"{footer} {STAMP}"]
+
+
+def test_an_answer_stays_beside_its_label_though_a_footer_has_the_same_text_stamped() -> None:
+    footer = "สำนักงานใหญ่ กรุงเทพมหานคร"
+    answers = [("ผู้ลงนาม", Styled(NAME, x=170 + 40 * number, y=82 - 20 * number)) for number in range(3)]
+
+    pages = stamped_over(*([answer, (footer, Styled(NAME, x=300 + 25 * number, y=800))] for number, answer in enumerate(answers)))
+
+    assert pages == [f"ผู้ลงนาม {NAME}"] * 3

@@ -673,6 +673,7 @@ def _ocr_page(
             replace(note, box=turned_box(note.box, image.turn, text_layer.width, text_layer.height)) for note in text_layer.notes
         ),
         kind="ocr",
+        turn=image.turn,
     )
 
 
