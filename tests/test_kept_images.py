@@ -188,6 +188,14 @@ def test_a_note_typed_over_a_scan_follows_its_placeholder_and_a_header_over_ever
     assert page_texts(result.outputs["docx"]) == ["", ""]
 
 
+def test_an_answer_typed_near_the_edge_of_kept_pages_in_other_places_stays() -> None:
+    answers = [Styled("สมชาย ใจดี", x=200, y=60), Styled("สมชาย ใจดี", x=170, y=80)]
+
+    result = keep_images(pdf(*(Scan(CLAUSES, overlay=[answer], dpi=50) for answer in answers)))
+
+    assert markdown_pages(result) == ["[หน้าสแกน]\n\nสมชาย ใจดี"] * 2
+
+
 def test_large_text_on_a_kept_page_makes_no_heading() -> None:
     title = Styled("ภาคผนวกแนบท้ายสัญญา", size=24, y=300)
 
@@ -231,6 +239,18 @@ def test_hidden_text_makes_no_heading_and_a_hidden_header_over_every_scan_is_lef
 
     kept = "[หน้าสแกน]\n\nภาคผนวกแนบท้ายสัญญา\n\n" + "".join(CLAUSES)
     assert markdown_pages(result) == ["ข้อความของสัญญา", kept, kept]
+
+
+@pytest.mark.parametrize(("across", "down"), [(0, 14), (12, 0)])
+def test_a_hidden_header_that_lies_a_little_differently_on_each_scan_is_left_out(across: float, down: float) -> None:
+    # What a searchable scan hides is its print, and no typed answer, which is told from a stamp by its place.
+    bodies = [["ข้อความของสัญญา"], CLAUSES, ["ผู้ให้ทุนจ่ายเงินเป็นงวด"]]
+    headers = [Styled("เอกสารปกปิด", x=72 + across * number, y=40 + down * number) for number in range(3)]
+    scanned = [[header, *(Styled(text, y=300 + 40 * n) for n, text in enumerate(body))] for header, body in zip(headers, bodies)]
+
+    result = keep_images(pdf(*(Scan(lines, dpi=50, searchable="over") for lines in scanned)))
+
+    assert not any("เอกสารปกปิด" in page for page in markdown_pages(result))
 
 
 @pytest.mark.parametrize("searchable", [None, "over"], ids=["a scan", "a searchable scan"])

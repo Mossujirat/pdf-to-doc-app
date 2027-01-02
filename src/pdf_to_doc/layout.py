@@ -95,6 +95,19 @@ _SAME_ROW_SIZE = 0.2
 # appendix's own numbers sat at 84-89% of the height on three scans of a sample (2026-11-28).
 # On two pages, a lone number at the head of each is too likely content.
 _PAGE_NUMBERS_IN_A_ROW = 3
+# Text typed over scans is in the same place on two pages when it lies less than this share of the page's
+# width and of its height from one to the other. Two texts stamped on 87 scans of a sample moved by nothing
+# across the page, and one of them by up to 6.8 points of 842 down it (2027-01-02).
+_SAME_TYPED_PLACE = 0.015
+# Typed text is a stamp, and no answer, when it is in the same place on this many pages, as a header typed
+# over a contract of two scans is.
+_STAMPED_PAGES = 2
+# Beside print that is no furniture it takes this many: the same answer can be typed in one place on two
+# forms, beside labels that differ.
+_STAMPED_BESIDE_CONTENT_PAGES = 3
+# Print that is furniture at one height on this many pages is a letterhead, or a footer like one, and the
+# same text typed beside it on each is a stamp, though placed by hand.
+_LETTERHEAD_PAGES = 3
 # A page with fewer lines of body than this shares half of them with a page by chance: on a sample
 # contract, 4 of 6 pairs that shared half of the shorter body had a page with one line (2026-12-27).
 _ENOUGH_LINES = 3
@@ -225,6 +238,12 @@ class Row:
     # typed on its line, each looked at on its own as page furniture (see `_Judged`).
     joined_from: tuple["Row", ...] = field(default=(), compare=False)
     turn: int = 0  # how far a reader turns the page as shown clockwise to read it, when it is from the text layer
+    # It is from the text layer, and the page hides it, as a scan made searchable does: it repeats the scan's
+    # print, and nobody typed it. Told on OCR pages and kept pages only.
+    hidden: bool = field(default=False, compare=False)
+    # Where it lies on the page as shown, when it is from the text layer and was moved to lie among what OCR
+    # read: on a page turned to be read, that is elsewhere.
+    shown_at: Box | None = field(default=None, compare=False)
 
     @property
     def box(self) -> Box:
@@ -357,6 +376,7 @@ class PageRows:
     notes: tuple[PlacedNote, ...] = ()  # what someone wrote about it
     # On an OCR page the font size is estimated, so it cannot tell headings apart.
     kind: PageKind = "text"
+    turn: int = 0  # how far an OCR page was turned clockwise from the page as shown, to be read
 
     def without_notes_repeating_passages(self) -> "PageRows":
         """The page without the notes that say only what the passages they are on say, spaces aside, as
@@ -724,6 +744,11 @@ def on_one_line(rows: Sequence[Row]) -> Row:
     )
 
 
+def _box_around(box: Box, other: Box) -> Box:
+    """The box that holds both."""
+    return min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
+
+
 def _joined(previous: Row, row: Row) -> Row:
     """The two rows as one, `row` after `previous` on its line."""
     before = f"{previous.text.rstrip()} "
@@ -740,6 +765,8 @@ def _joined(previous: Row, row: Row) -> Row:
         pieces=_pieces(previous) + _pieces(row) if previous.pieces or row.pieces else (),
         box_height=max((height for height in (previous.box_height, row.box_height) if height), default=None),
         joined_from=(previous.joined_from or (previous,)) + (row.joined_from or (row,)),
+        hidden=previous.hidden and row.hidden,
+        shown_at=_box_around(previous.shown_at, row.shown_at) if previous.shown_at and row.shown_at else None,
     )
 
 
@@ -779,8 +806,11 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
     image near the edge of only one page, and a row with no page number that repeats
     only on copies of its page, such as a form's title (see `_copies`).
 
-    A page that would be left bare, with nothing that says anything, gets rows back. One left with
-    pictures, such as a signed card, gets those that only bare pages say (see `_said_on_bare_pages_only`),
+    Text typed over scans must repeat in the same place too, as a stamp does, or beside a letterhead: an
+    answer typed near the edge of two forms is content (see `_typed_answers`).
+
+    A page that would be left bare, with nothing that says anything but such answers, gets rows back. One left
+    with pictures, such as a signed card, gets those that only bare pages say (see `_said_on_bare_pages_only`),
     so a contract's header still goes from its photo pages. One left with no picture either gets all but
     page numbers and what OCR read in pictures that are furniture: a blank page's header is better kept
     than a page's text lost.
@@ -816,9 +846,9 @@ def remove_page_furniture(pages: list[PageRows]) -> list[PageRows]:
             images=tuple(image for image in pages[page_index].images if image not in furniture[page_index]),
         )
 
-    furniture_rows = _furniture_rows(pages, judged, copies)
+    furniture_rows, with_answers = _furniture_rows(pages, judged, copies)
     left = [without(page_index, furniture_rows) for page_index in range(len(pages))]
-    bare = {page_index for page_index, page in enumerate(left) if _says_nothing(page)}
+    bare = {page_index for page_index in range(len(pages)) if _says_nothing(without(page_index, with_answers))}
     given_back = _said_on_bare_pages_only(pages, bare, furniture_rows)
     for page_index in bare:
         if left[page_index].images:
@@ -879,10 +909,10 @@ def _lines_left(lines: tuple[Row, ...], left: list[_Judged]) -> tuple[Row, ...]:
 
 
 def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: set[tuple[int, int]]) -> set[tuple[int, int]]:
-    """The rows of `furniture` on the `bare` pages, those left with nothing that says anything, that say
-    what no other page says near an edge: they are the content of pages such as signed cards. Rows
-    that end in a page counter are not among them. Whatever number ends them, two rows say the same when
-    they are the same or, with either read by OCR, alike (see `_alike_texts`)."""
+    """The rows of `furniture` on the `bare` pages, those left with nothing that says anything but typed
+    answers that repeat, that say what no other page says near an edge: they are the content of pages such
+    as signed cards. Rows that end in a page counter are not among them. Whatever number ends them, two
+    rows say the same when they are the same or, with either read by OCR, alike (see `_alike_texts`)."""
 
     def said(row: Row) -> str:
         return _TRAILING_NUMBER.sub("", _sure_text(row))
@@ -908,9 +938,15 @@ def _said_on_bare_pages_only(pages: list[PageRows], bare: set[int], furniture: s
     }
 
 
-def _furniture_rows(pages: list[PageRows], judged: list[list[_Judged]], copies: Copies) -> set[tuple[int, int]]:
-    """The rows, as (page index, row index), that are page furniture (see `remove_page_furniture`), the
-    pages' rows being those `judged`."""
+class _Furniture(NamedTuple):
+    """Rows, each as (page index, row index)."""
+
+    rows: set[tuple[int, int]]  # page furniture
+    with_answers: set[tuple[int, int]]  # and what would be, if typed answers that repeat were furniture too
+
+
+def _furniture_rows(pages: list[PageRows], judged: list[list[_Judged]], copies: Copies) -> _Furniture:
+    """The rows that are page furniture (see `remove_page_furniture`), the pages' rows being those `judged`."""
     keys = [
         [_furniture_key(each, page, number) for each in page_judged]
         for number, (page, page_judged) in enumerate(zip(pages, judged), 1)
@@ -924,7 +960,7 @@ def _furniture_rows(pages: list[PageRows], judged: list[list[_Judged]], copies: 
     def on_other_pages(each: _Judged, key: str, page_index: int) -> bool:
         """Whether the row is on another page too: for a row with no page number, one that is no copy of its own."""
         others = pages_with[key] - {page_index}
-        if not each.is_value and _page_counter(_plain(each.row)):
+        if _numbers_a_page(each):
             return bool(others)
         return _enough_non_copies(page_index, others, 1, copies)
 
@@ -937,15 +973,23 @@ def _furniture_rows(pages: list[PageRows], judged: list[list[_Judged]], copies: 
         for row_index, (each, key) in enumerate(zip(page_judged, page_keys))
         if key and (_is_counter_only(each.row) or on_other_pages(each, key, page_index))
     }
-    return _with_their_lines(repeated | read_alike, judged, copies)
+    found = repeated | read_alike
+    return _Furniture(
+        _with_their_lines(found, judged, copies, _typed_answers(found, pages, judged, copies)),
+        _with_their_lines(found, judged, copies, set()),
+    )
 
 
-def _with_their_lines(found: set[tuple[int, int]], judged: list[list[_Judged]], copies: Copies) -> set[tuple[int, int]]:
-    """The rows `found` to be page furniture, once what is on one line is looked at together:
+def _with_their_lines(
+    found: set[tuple[int, int]], judged: list[list[_Judged]], copies: Copies, answers: set[tuple[int, int]]
+) -> set[tuple[int, int]]:
+    """The rows `found` to be page furniture, once what is on one line is looked at together, none of the
+    typed `answers` among them:
 
     - Text typed beside print that is furniture is furniture too where other pages have it beside theirs,
       at any height, as the print is found further in than typed text is.
-    - Print stays with text typed beside it that is none: a label on every page, with a value that differs.
+    - Print stays with text typed beside it that is none: a label on every page, with a value that differs,
+      or with an answer.
     - Typed text goes from print that is none, as a stamp beside a date; but not from between its words,
       where it would leave a hole in the sentence.
     """
@@ -966,8 +1010,109 @@ def _with_their_lines(found: set[tuple[int, int]], judged: list[list[_Judged]], 
                 furniture.add((page_index, row_index))
         elif each.between_print:
             furniture.discard((page_index, row_index))
+    furniture -= answers
     with_a_value = {print_beside for page_index, row_index, _, print_beside in typed if (page_index, row_index) not in furniture}
     return furniture - with_a_value
+
+
+def _typed_answers(
+    found: set[tuple[int, int]], pages: list[PageRows], judged: list[list[_Judged]], copies: Copies
+) -> set[tuple[int, int]]:
+    """The rows of text typed over scans that are told from a stamp by their place, `found` being the rows
+    that repeat near an edge as page furniture does. An answer typed again lies elsewhere on another form;
+    a stamp is in the same place (see `_in_the_same_place`):
+
+    - on `_STAMPED_PAGES` pages, where it is alone on its line, or beside print that is furniture;
+    - on `_STAMPED_BESIDE_CONTENT_PAGES`, beside other print.
+
+    Beside a letterhead, typed text is a stamp wherever it was placed (see `_at_one_height`). Typed page
+    numbers are told by their numbers, and text that a scan made searchable hides is its print: neither is
+    an answer."""
+    # What the rows of the text layer say, and where each lies on which pages: many lie in the very same place.
+    same_text: dict[str, dict[_Place, set[int]]] = {}
+    # Each such text beside print that is furniture, in the page's upper or lower half, and where that print lies.
+    prints: dict[tuple[str, bool], list[tuple[int, float]]] = {}
+    typed: list[tuple[int, int, _Judged]] = []
+    beside: dict[tuple[int, int], tuple[str, bool]] = {}  # the typed rows beside such print, with their keys in `prints`
+    for page_index, (page, page_judged) in enumerate(zip(pages, judged)):
+        for row_index, each in enumerate(page_judged):
+            if each.row.pieces:
+                continue
+            text = _says(each, page_index + 1)
+            same_text.setdefault(text, {}).setdefault(_place_as_shown(each.row, page), set()).add(page_index)
+            may_be_furniture = (page_index, row_index) in found or (page_index, each.print_beside) in found
+            if not may_be_furniture or page.kind == "text" or each.row.hidden or _numbers_a_page(each):
+                continue
+            typed.append((page_index, row_index, each))
+            if each.print_beside is not None and (page_index, each.print_beside) in found:
+                print_row = page_judged[each.print_beside].row
+                middle = (print_row.y0 + print_row.y1) / 2 / page.height
+                beside[page_index, row_index] = text, middle < 0.5
+                prints.setdefault((text, middle < 0.5), []).append((page_index, middle))
+    beside_letterheads = {key for key, lie_at in prints.items() if _at_one_height(lie_at, copies)}
+
+    @cache
+    def pages_in_place(text: str, place: _Place) -> set[int]:
+        return {page_index for other, there in same_text[text].items() if _in_the_same_place(place, other) for page_index in there}
+
+    def a_stamp(page_index: int, row_index: int, each: _Judged) -> bool:
+        key = beside.get((page_index, row_index))
+        if key in beside_letterheads:
+            return True
+        in_its_place = pages_in_place(_says(each, page_index + 1), _place_as_shown(each.row, pages[page_index])) - {page_index}
+        beside_content = each.print_beside is not None and key is None
+        enough = _STAMPED_BESIDE_CONTENT_PAGES if beside_content else _STAMPED_PAGES
+        return _enough_non_copies(page_index, in_its_place, enough - 1, copies)
+
+    return {(page_index, row_index) for page_index, row_index, each in typed if not a_stamp(page_index, row_index, each)}
+
+
+def _at_one_height(prints: list[tuple[int, float]], copies: Copies) -> bool:
+    """Whether the `prints`, each with its page and its middle as a share of the page's height, lie at one
+    height on `_LETTERHEAD_PAGES` pages, as a letterhead does. A label on different forms seldom does."""
+
+    def others(page_index: int, middle: float) -> set[int]:
+        return {other for other, at in prints if other != page_index and abs(at - middle) < _SAME_HEIGHT}
+
+    return any(
+        _enough_non_copies(page_index, others(page_index, middle), _LETTERHEAD_PAGES - 1, copies) for page_index, middle in prints
+    )
+
+
+class _Along(NamedTuple):
+    """Where a row starts and ends across the page or down it, and the page's size that way."""
+
+    start: float
+    end: float
+    side: float
+
+
+class _Place(NamedTuple):
+    across: _Along
+    down: _Along
+
+
+def _place_as_shown(row: Row, page: PageRows) -> _Place:
+    """Where a row of the text layer lies on the page as shown."""
+    width, height = (page.height, page.width) if page.turn % 180 else (page.width, page.height)
+    x0, y0, x1, y1 = row.shown_at or row.box
+    return _Place(_Along(x0, x1, width), _Along(y0, y1, height))
+
+
+def _in_the_same_place(place: _Place, other: _Place) -> bool:
+    """Whether text typed on two pages lies in the same place on both: across and down the page, as far
+    from the same side of it, or at the same share of it, give or take `_SAME_TYPED_PLACE`. On pages of
+    one size, the two are the same. On others, some programs keep the distance and some the share."""
+    return _along_alike(place.across, other.across) and _along_alike(place.down, other.down)
+
+
+def _along_alike(along: _Along, other: _Along) -> bool:
+    off = _SAME_TYPED_PLACE * along.side
+    return (
+        abs(along.start - other.start) < off
+        or abs((along.side - along.end) - (other.side - other.end)) < off
+        or abs((along.start + along.end) / along.side - (other.start + other.end) / other.side) / 2 < _SAME_TYPED_PLACE
+    )
 
 
 def _says_nothing(page: PageRows) -> bool:
@@ -1033,10 +1178,15 @@ def _says(judged: _Judged, number: int) -> str:
     """What the row says on the PDF's page `number`, a page counter replaced by its distance from that
     number, so "หน้าที่ 2/7" on page 2 and "หน้าที่ 3/7" on page 3 match."""
     text = _plain(judged.row)
-    if not judged.is_value and (counter := _page_counter(text)):
+    if _numbers_a_page(judged) and (counter := _page_counter(text)):
         offset = int(counter["page"]) - number
         return f"{text[: counter.start()].strip()}|page{offset:+d}"
     return text
+
+
+def _numbers_a_page(judged: _Judged) -> bool:
+    """Whether the row is a page number or ends in one."""
+    return not judged.is_value and bool(_page_counter(_plain(judged.row)))
 
 
 def _plain(row: Row) -> str:

@@ -66,3 +66,46 @@ To check while building:
 - The corpus and the four local samples, before and after. The user allowed the samples for this ticket, on this machine, never by a sub-agent. Only numbers are kept, and the outputs are deleted afterwards.
 
 The release that takes this out drops typed answers from the what's-new page's first known limitation. The warning about text near the edge stays, for the other tickets behind it.
+
+**2027-01-02, built**
+
+On `fix/repeated-answers-near-the-edge`. The ticket stays `ready-for-agent` until the release, as a known limitation on the what's-new page points to it, and a test lets one point only to open tickets.
+
+How it works:
+- **`_typed_answers` in `layout.py` applies the table above.** It finds the typed text that its place tells from a stamp, and `_with_their_lines` leaves that out of the furniture, with the print beside it.
+- **"The same place"** is within 1.5% of the page's width and of its height, on the page as shown (`Row.shown_at`, and `PageRows.turn`, which says how far a page was turned to be read). On pages of other sizes, the same distance from an edge counts, and so does the same share of the page.
+- **The letterhead rule** looks at the upper and the lower half of the page apart, so a stamp beside a footer says nothing of a label at the head.
+
+What was added to the decisions:
+- **Hidden text is print.** What a searchable scan hides is matched as before this ticket, wherever it lies (`Row.hidden`), as its headers lie a little differently on each scan.
+- **Typed page numbers** are removed wherever they lie, as before.
+- **A page with nothing but lines near its edges** still gets them back. A typed answer that stays does not make it count as a page with content. Without this, other lines of such a page were lost.
+
+Checked:
+- **Every row of the table** has tests, at the top and at the foot, on two, three and four pages where the row allows.
+- **900 made-up forms at random,** old code against new, 300 of them on the final code: no text was lost.
+- **The four local samples,** read with PaddleOCR and also with images kept: the same output in all of them. So were the 46 PDF files of the synthetic and degraded corpora, both ways.
+- **Time:** on a file of 400 pages with a value typed 20 times on each, no longer than before, after the reviews of pull request #53. A file holds 150 pages at most.
+
+The corpus has no new file: real OCR has no part in the rule, which looks at the text layer alone.
+
+**2027-01-02, reviewed**
+
+The review against this ticket found three faults, each fixed with tests:
+- A stamp the same distance from the corner stayed on a landscape page and a sideways one.
+- Headers in the hidden text of searchable scans stayed where they moved a little.
+- Only one print per page was remembered for each typed text, so a stamp beside both a letterhead and a footer kept the letterhead in the outputs.
+
+The review of the code's standards found no breach. It led to the place rule standing on its own, to clearer names, and to docstrings brought up to date. `GLOSSARY.md` now names the letterhead too.
+
+Nothing of the local samples was kept but these numbers.
+
+**2027-01-02, after the reviews of pull request #53**
+
+Two faults were found, each confirmed on made-up pages and fixed with tests:
+- **On sideways scans, an answer typed to read with the print** was looked at where it lies on the turned image, which lost the line it is on. So answers on other lines counted as one place, and were lost, as they were before this ticket. Each row of the text layer now remembers where it lies on the page as shown.
+- **A value typed many times on every page,** such as "ใช่" 20 times on each of 100 pages, took 7 seconds to look through. Only rows that may be furniture are looked at now, and it takes as long as before this ticket.
+
+One finding was not changed. Hidden print and typed text that are one row of the text layer are told as one kind. That was seen only where they touch, or nearly, in 9 of 108 distances tried, and telling their stretches apart would not help there, as such a row has none. Where the hidden part is the longer one, the line is matched as before this ticket.
+
+Checked again on this code: 250 made-up forms at random, sideways scans among them, lost no text. The 46 PDF files of the corpora came out the same as with the old rule, both ways. The local samples were not read again.

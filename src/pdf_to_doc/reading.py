@@ -100,6 +100,10 @@ def read_pdf(
             for index, kind in enumerate(kinds)
             if kind == "ocr" and (keep_images or not _is_scan(pages[index], rows[index]))
         }
+        rows = [
+            page_rows if kind == "text" else _with_hidden_told(page, page_rows)
+            for page, page_rows, kind in zip(pages, rows, kinds)
+        ]
     for index in untrusted:
         # An untrusted text layer passes on nothing, not even its stamps, whether its page is
         # read with OCR or kept. A program copies a passage into a note as this layer has it.
@@ -205,15 +209,21 @@ def _ink_needing_ocr(page: pymupdf.Page, rows: PageRows) -> npt.NDArray[np.bool_
 
 def _shown(page: pymupdf.Page, rows: PageRows) -> PageRows:
     """The rows a reader sees: without those that the text a scan made searchable hides covers."""
-    hidden = _hidden_text(page)
-    if not hidden:
+    return replace(rows, rows=tuple(row for row in _with_hidden_told(page, rows).rows if not row.hidden))
+
+
+def _with_hidden_told(page: pymupdf.Page, rows: PageRows) -> PageRows:
+    """The rows, each told whether the text a scan made searchable hides covers it (see `Row.hidden`)."""
+    areas = _hidden_text(page)
+    if not areas:
         return rows
 
-    def seen(row: Row) -> bool:
+    def told(row: Row) -> Row:
         box = pymupdf.Rect(row.x0, row.y0, row.x1, row.y1)
-        return bool(sum((box & text).get_area() for text in hidden) < _HIDDEN_ROW_SHARE * box.get_area())
+        hidden = sum((box & area).get_area() for area in areas) >= _HIDDEN_ROW_SHARE * box.get_area()
+        return replace(row, hidden=hidden, stretches=tuple(replace(stretch, hidden=hidden) for stretch in row.stretches))
 
-    return replace(rows, rows=tuple(row for row in rows.rows if seen(row)))
+    return replace(rows, rows=tuple(told(row) for row in rows.rows))
 
 
 def _hidden_text(page: pymupdf.Page) -> list[pymupdf.Rect]:
