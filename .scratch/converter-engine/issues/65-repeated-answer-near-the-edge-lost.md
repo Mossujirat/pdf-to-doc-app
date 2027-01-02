@@ -6,7 +6,7 @@
 
 **Blocked by:** none
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 **Found by:** the review of pull request #50 (ticket 62), on 2027-01-01, on made-up forms.
 
@@ -19,3 +19,50 @@
 **To decide at triage**
 - How to tell an answer from a stamp. Some ways, none of them tried: the print beside it reads as a label; it repeats on more than two pages, or at about the same place; it lies close to the print.
 - No local sample is known to show it.
+
+## Comments
+
+**2027-01-02, grilled with the user**
+
+The outputs below come from made-up forms, converted with the tests' engine. No code was changed.
+
+What was found:
+- **The fault is as described,** at the top and at the foot of the page, and on three pages as on two.
+- **Answers are lost in two more ways,** and the user chose to mend them in this ticket:
+  - The label and the answer are the same on two different forms, such as "วันที่ 5 มกราคม 2570". The whole line is lost.
+  - The answer has no print on its line, such as "( สมชาย ใจดี )" under a signing line.
+- **One form filled in twice is right already.** Its pages are copies of one page, and keep their answers.
+- **Real stamps move a little.** In one local sample, two texts stamped on 87 scans lie at the same place across the page on all of them. One also keeps its height, and the other moves by up to 6.8 points.
+
+Decided by the user: typed text on a scan is told from a stamp by its place. It is page furniture, and removed, as follows:
+
+| Where the typed text is | Removed when |
+| --- | --- |
+| Beside print that is not furniture, such as labels that differ | It is in the same place on three pages or more |
+| Beside print that is furniture, such as a letterhead or a repeated label | It is in the same place on two pages or more; or the print lies at one height on three pages or more, with the same text beside it |
+| Alone on its line | It is in the same place on two pages or more |
+
+Costs accepted:
+- **Stamps placed by hand** at a different place on each page stay, unless they are beside a letterhead as in the table.
+- **A stamp on only two pages,** beside print that differs, such as dates, stays.
+- **An answer in the same place** on as many pages as the table says is still lost, on forms that are not copies of one page.
+
+What does not change: page numbers, furniture that is print alone, text pages, and copies of one page.
+
+Three pages were tried for every row of the table too. That left the typed header in scans of two pages, and failed 7 tests or more.
+
+Hints for building:
+- **The rule was tried around `_furniture_rows`,** giving back typed rows it had found, and the print beside them. Only typed rows (no `pieces`) on pages that are not text pages were looked at, and no page counters. Pages count as `_enough_non_copies` counts them.
+- **"The same place"** was tried as 6 points across the page, and `_SAME_HEIGHT` of its height between middles.
+- **Once a letterhead and its stamp** are found on three pages at one height, they go from a page where they lie lower too. Without that, `test_a_header_read_in_boxes_of_two_heights_around_typed_text_is_as_tall_as_their_median` fails.
+- **Sideways pages are still to be built.** `test_a_header_stamped_over_scans_is_removed_from_a_sideways_page_too` failed both ways, as the stamp stayed. The likely cause, not confirmed: rows of such a page are placed on the page turned to be read, so places must be compared on the page as shown.
+- **The other tests** on OCR furniture, OCR pages, OCR tables, kept images, notes and typed text passed with two pages for the second and third rows. They were run with the same text on three pages beside furniture print at any height. The limit to print at one height was tried on made-up forms only.
+
+To check while building:
+- Every row of the table, at the top and at the foot, on two, three and four pages.
+- Kept pages and scans with hidden text, whose headers may lie a little differently on each page.
+- Pages of different sizes, and sideways and upside-down scans.
+- Made-up forms at random, old code against new: nothing is lost that was kept.
+- The corpus and the four local samples, before and after. The user allowed the samples for this ticket, on this machine, never by a sub-agent. Only numbers are kept, and the outputs are deleted afterwards.
+
+The release that takes this out drops typed answers from the what's-new page's first known limitation. The warning about text near the edge stays, for the other tickets behind it.
